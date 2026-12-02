@@ -48,7 +48,7 @@ If a board fails, the key moves to a replacement only in a way that cannot creat
 
 | Situation | What happens |
 |---|---|
-| Board alive and in hand | It stops, writes one atomic retirement record with all its watermarks, and the replacement starts from exactly those watermarks |
+| Board alive and in hand | It stops, writes one atomic retirement record with all its watermarks, and the replacement starts from exactly those watermarks. The key server keeps one pending move per key: it reassigns nothing until the new holder has loaded the key and returned a device-signed acknowledgement |
 | Board dead and in hand | **By default, exit.** A path where the replacement starts from conservative "blind" floors signed M-of-N, above anything the old board could have signed, is specified, but it stays off until the hardware tests of board identification and the tamper sensor pass |
 | **Board stolen, missing, or in doubt** | **Exit.** The key is never loaded anywhere again; a new validator gets a new key |
 
@@ -73,7 +73,11 @@ We checked this in a software model: **no slashable pair in any of 720 exit runs
 
 because a validator can be slashed until its withdrawable epoch. With today's exit queue (~30 h) and detection within an hour, that is about **2.4 days**. At the worst exit queue so far (~46.6 days, September 2025) it is about 48 days; then the margin rests on the site, not the chip: we watch the queue, and above a set length we tighten physical protection so that detection takes minutes. A thief gains nothing either way: rewards and withdrawals don't go to them, so a slashing would be damage, not theft.
 
+**A young validator.** An exit, or an EIP-7002 request, is invalid before `activation_epoch` + 256 epochs (`SHARD_COMMITTEE_PERIOD`), and an early 7002 request is dropped. So for a young key the window also includes the rest of that period. Our exit watcher holds the pre-signed exit and any Ejector request until then, then submits and retries until `exit_epoch` is set. The site condition is sized for this longer window.
+
 Until withdrawable, a stolen board signs only what its own watermarks allow, and no other signer of that key exists, so there is nothing to pair its signatures with. We count the exit as done only when a watcher sees the withdrawable epoch pass on chain.
+
+**Power loss.** The board has no battery, so we don't trust its clock across a power-off, and a single board keeps no time at all. What survives a power-off is the firmware, the configuration, the device identity key, and the slashing-protection floors in secure-only flash. No validator key material survives. After a power loss the board is empty and must ask the key server again, and the key server alone decides. It reloads the key automatically only if three things hold. First, the gap since the board's last device-signed heartbeat is within a short window, measured on the key server's own monotonic clock. Second, the board has an authenticated session with its rack's host, whose key it pins. Third, no rack tamper event was reported. Anything else puts the board on hold until M-of-N, including an unknown gap after a key-server restart. A stolen board can still prove its identity, so on theft that identity is revoked as well. The rack's tamper sensor has its own power and reports to the key server, not through the board. A site without one sets the window to zero, so every power loss needs M-of-N. While the board is powered, a confirmed tamper makes the chip erase the key in hardware, and the firmware reports the event, which sets hold.
 
 **Still open, and stated as such:** rollback of a board's flash by someone with physical access is closed only by a hardware monotonic counter, which we still have to test; until then any physical access counts as doubt, which means exit. None of this runs on hardware yet: the key wipe on a broken session and the stolen-board case are acceptance tests for the first hardware milestone. The full answer to the review question that led here is in the [Lido forum thread](https://research.lido.fi/t/12227/7).
 
