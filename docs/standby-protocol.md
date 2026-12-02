@@ -1,8 +1,14 @@
-> **Superseded, 2026-11-28: the hot standby is removed from the design.**
+> **Status, 2026-12: this is the base of the CLUSTER mode.**
 >
-> The question asked in the [Lido forum thread](https://research.lido.fi/t/12227/2), how a standby that takes over avoids signing against what the primary already signed, led us to drop the standby and the arbiter altogether. Every path to slashing in the scheme below needed a second signer of the same key while the first might still be alive; the arbiter, votes, leases and floors existed only to make that safe. The current design has **one key, one board**: a board failure means missed duties, and a stolen or doubtful board means a pre-signed exit, never a second copy of the key. See the README sections [One key, one board](../README.md#one-key-one-board) and [Theft: exit, and why it is safe](../README.md#theft-exit-and-why-it-is-safe).
+> On 2026-11-28 we removed the hot standby and kept only one key, one board. Since then we decided to ship two modes together: **SOLO** (one key, one board, as described in the README) and **CLUSTER** (the two-site design below, with an arbiter board). So this note is current again as the record of CLUSTER's protocol and its first simulation results. The current description of both modes is [modes.md](modes.md).
 >
-> The note below is kept unchanged as the record of the earlier design and its simulation results.
+> What changed since the note was written:
+> - **§6 is closed in the specification:** a board gets signed time from a quorum of independent sources on its own nonce; a voter votes only up to one term past its trusted "now"; every vote names the holder's device key; and a voter re-pinned away from a board's key never votes for it again. A later run of the model checks the vote horizon and the device-key binding.
+> - **The power-on fence** (§5) now also covers the voting boards, not just the arbiter.
+> - **The arbiter is a board** of the same kind as the signers, locked, with its votes in flash, not a rented server.
+> - **Moving a key to a new board** uses the retirement record and the one-pending-move rule shared with SOLO; see [modes.md](modes.md#moving-a-key-to-another-board).
+>
+> The text below is otherwise kept as written on 2026-11-25.
 
 ---
 
@@ -101,3 +107,4 @@ The ablations show the checks are live: take the floor out and the model produce
 
 - Fork schedule. By design a wrong or missing schedule can't cause a slashing, because watermarks compare only epochs and slots. It can cause missed duties on every key of a board that missed the update. A schedule change through the admin path takes effect no sooner than 24 h after the board accepts it. Runbook: push the schedule as soon as the fork epoch is announced, and confirm every board reports it well before the fork. Forks that change a signed schema need new firmware.
 - Anything about physical boards: timing, flash wear, power behaviour on real hardware. That is the M0 benchmark.
+
