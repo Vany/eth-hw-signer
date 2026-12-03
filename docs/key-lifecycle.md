@@ -28,7 +28,9 @@ On every power-on, and after it loses the session with its host, the board holds
    - the board is a holder of that key in the key server's map;
    - neither the key nor the board is revoked or on hold.
 
-   Nothing else: no heartbeat window on the server's clock, no M-of-N approval after a power loss. Each load already proves identity.
+   In CLUSTER only, one more: the board's heartbeat gap at the service is at most 15 minutes (see [modes](modes.md#the-service)).
+
+   Nothing else: in SOLO no heartbeat window on the server's clock; in neither mode an M-of-N approval after a power loss. Each load already proves identity.
 4. The board checks that the ciphertext's public key is on its own list in flash. If it isn't, it answers "unknown key" and does not open it.
 5. The board opens the key into protected RAM and starts signing.
 

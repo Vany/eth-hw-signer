@@ -12,7 +12,7 @@ They can:
 - redirect block rewards where the fee recipient cannot be checked (a block signed by its header, without proof of the body);
 - in SOLO, get future duties signed within the jump limit, and step further by repeating requests (missed and pre-signed duties, no slashing).
 
-In CLUSTER the promise holds as long as the arbiter is not compromised together with that host, and fewer than q time sources lie.
+In CLUSTER the promise holds as long as the arbiter dongle's chip is not opened while that host is also compromised, and fewer than q time sources lie.
 
 ## Attackers and what stops them
 
@@ -24,7 +24,7 @@ In CLUSTER the promise holds as long as the arbiter is not compromised together 
 | A thief with a board taken out of the rack | the board is empty; a reload needs its identity, its rack host, the rack's address, and no revocation | a thief with the board **and** control of the rack host, until revocation |
 | A thief who opens the case | the tamper sensor; the board zeroes its identity key and the chip erases key RAM | defeating the sensor while the board is off; a power cut during the zeroing; fast glitches |
 | An attack in place (working on, or relaying, a board still in its rack) | the locked, alarmed rack and the tamper sensor; exit on doubt | time to extract the key versus the exit window; see [theft-and-exit.md](theft-and-exit.md#the-site-condition) |
-| CLUSTER: the arbiter compromised | one vote per term, written before answering; a board needs two of three | a pair if the arbiter is compromised **with** a host, or with the link between sites cut |
+| CLUSTER: the arbiter compromised (its dongle's chip opened; the service machine alone only delays votes) | one vote per term, written before answering; a board needs two of three | a pair if the arbiter is compromised **with** a host, or with the link between sites cut |
 | CLUSTER: lying time sources | a quorum of q pinned sources, on the board's own nonce; a liar can only widen the interval | a pair if q or more lie **and** a host is compromised |
 
 ## What we don't promise

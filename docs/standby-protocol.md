@@ -1,11 +1,11 @@
 > **Status, 2026-12: this is the base of the CLUSTER mode.**
 >
-> On 2026-11-28 we removed the hot standby and kept only one key, one board. Since then we decided to ship two modes together: **SOLO** (one key, one board, as described in the README) and **CLUSTER** (the two-site design below, with an arbiter board). So this note is current again as the record of CLUSTER's protocol and its first simulation results. The current description of both modes is [modes.md](modes.md).
+> On 2026-11-28 we removed the hot standby and kept only one key, one board. Since then we decided to ship two modes together: **SOLO** (one key, one board, as described in the README) and **CLUSTER** (the two-site design below, with an arbiter dongle). So this note is current again as the record of CLUSTER's protocol and its first simulation results. The current description of both modes is [modes.md](modes.md).
 >
 > What changed since the note was written:
 > - **§6 is closed in the specification:** a board gets signed time from a quorum of independent sources on its own nonce; a voter votes only up to one term past its trusted "now"; every vote names the holder's device key; and a voter re-pinned away from a board's key never votes for it again. A later run of the model checks the vote horizon and the device-key binding.
 > - **The power-on fence** (§5) now also covers the voting boards, not just the arbiter.
-> - **The arbiter is a board** of the same kind as the signers, locked, with its votes in flash, not a rented server.
+> - **The arbiter is a dongle**, a locked board of the same kind as the signers with its votes in flash, inside a service machine at a third site. The machine only relays; "arbiter compromised" below means the dongle's chip opened. See [modes.md](modes.md#cluster-two-boards-and-an-arbiter).
 > - **Moving a key to a new board** uses the retirement record and the one-pending-move rule shared with SOLO; see [modes.md](modes.md#moving-a-key-to-another-board).
 >
 > The text below is otherwise kept as written on 2026-11-25.

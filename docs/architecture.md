@@ -11,7 +11,7 @@ Status: design. The host service and the signing core exist; the board firmware 
 | **Key server** | operator's secret store (HashiCorp Vault) | no (it holds only ciphertext) | the map "key → holder board" and the sealed ciphertexts; it is asked only when a board boots |
 | **Admin tool** | offline | the admin keys are | import, M-of-N admin commands, the device registry; admin keys live in hardware tokens |
 | **Watcher** | a second machine | no | alerts that do not depend on the host: compares the board's signed status with the chain from its own node |
-| **CLUSTER only: arbiter** | a third place, outside both sites | for liveness and, with a host, for safety (see [modes](modes.md)) | a board of the same kind that holds no validator keys and only votes for leases |
+| **CLUSTER only: arbiter** | a service machine at a third site, outside both sites | the dongle is, for liveness and, with a host, for safety (see [modes](modes.md)); the machine only relays | a locked dongle of the same kind as the boards that holds no validator keys and only votes for leases; the service also checks heartbeats and keeps raise-only floors |
 | **CLUSTER only: time sources** | independent networks | a quorum of them is | signed time on the board's own challenge |
 
 The host, USB, the network and the key server are hostile transport. What they can do to us is stop signing. Every decision that matters is made inside the board, against keys pinned in it: the rack host's key, the admin keys, the key server's key, and in CLUSTER the other voters' keys and the time sources' keys.
@@ -41,13 +41,20 @@ There are no buttons and no screen. A board changes what it may do only through 
 
 - **Widening** operations need M of N admin signatures (default 2 of 3) and a delay the board counts itself; the delay survives a reboot. They are: loading a key onto a board the first time, moving a key to another board, changing the policy or the fee recipient, re-pinning the rack host, changing the admin set, updating the firmware, and in CLUSTER re-pinning a voter.
 - **Narrowing** operations (freeze, delete a key) need one admin key and no delay; any host may deliver them.
+- **Signing filter.** Beyond the fixed policy, an operator may set a small filter program (classic BPF) at initialisation. It can only refuse more; a broken program or a fault means refusal, never a signature the core alone would refuse.
 - Any single admin key can cancel a pending widening command. The watcher sees a pending command before it runs.
 - Commands are bound to the device and the network, carry a strictly increasing counter, and name the generation of the admin set, so a captured command cannot be replayed.
 
 ## The board talks only in a closed list
 
-With its identity key, a board signs only these messages, each with its own purpose label: the answer to the key server's boot challenge, the load acknowledgement, the retirement record, the status for the watcher, and in CLUSTER the lease vote and the revocation acknowledgement. Never arbitrary bytes from the host.
+With its identity key, a board signs only these messages, each with its own purpose label: the answer to the key server's boot challenge, the load acknowledgement, the retirement record, the status for the watcher, the self-attestation token, and in CLUSTER the lease vote and the revocation acknowledgement. Never arbitrary bytes from the host.
 
 ## Protocol
 
-USB CDC-ACM; on top of it, a Noise channel between pinned keys, carrying SSZ-framed messages. Versions are "major.minor"; an unknown major version is refused. Refusal codes are stable. Signature-scheme identifiers are carried in frames, key records, the sealed format and commands, so a post-quantum scheme can be added later without changing the frame format.
+USB CDC-ACM; on top of it, a Noise channel between pinned keys, carrying SSZ-framed messages. In CLUSTER, board to board and board to service messages use the same kind of channel end to end, between pinned identity keys; hosts forward opaque bytes. Signed votes, records and commands stay signed inside the channel: the channel adds privacy and shuts out a stranger, it is not the proof. Versions are "major.minor"; an unknown major version is refused. Refusal codes are stable. Signature-scheme identifiers are carried in frames, key records, the sealed format and commands, so a post-quantum scheme can be added later without changing the frame format.
+
+## Self-attestation
+
+On a request with a nonce, a board returns a signed token (COSE_Sign1, an EAT) under its identity key: the nonce, the board id, hashes of its firmware images and release, the readout-protection level and secure-boot state, the mode, and a hash of its pinned configuration, filter included. The token is not required to load a key. A verifier tool, a registry extract signed with admin keys and reproducible-build hashes let anyone check it.
+
+This is self-attestation: the firmware reports on itself, with no chip-vendor root behind it. It rests on our key ceremony and reproducible builds. It is **not** a hardware root of trust like a TEE: a release signed with our key could lie, and an identity key extracted physically could forge tokens.

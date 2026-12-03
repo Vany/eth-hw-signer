@@ -45,7 +45,7 @@ Validator clients need no changes: to them this is just a remote signer. The hos
 Both ship together.
 
 - **SOLO: one key, one board.** No standby, no failover and no clock. A board with its own floors in flash cannot produce a slashable pair by itself, so SOLO never allows a second signer. A failed board means missed duties. If it can still produce its signed retirement record, the key moves to a replacement in an operator ceremony; otherwise the validator exits.
-- **CLUSTER: two boards, two sites.** Each key is loaded on two boards at two sites, and a board signs only while it holds a lease: two of three votes for the current term, from the two boards and an arbiter board that holds no validator keys. Each board checks the votes itself and gets signed time from several independent sources. If a site fails, the other board takes over within a few epochs, with no human in the loop.
+- **CLUSTER: two boards, two sites.** Each key is loaded on two boards at two sites, and a board signs only while it holds a lease: two of three votes for the current term, from the two boards and an arbiter dongle, in a service machine at a third site, that holds no validator keys. Each board checks the votes itself and gets signed time from several independent sources. If a site fails, the other board takes over within a few epochs, with no human in the loop.
 
 How each mode works, what it costs and where it can fail: [docs/modes.md](docs/modes.md).
 
@@ -133,7 +133,7 @@ Development lands on `main` without per-commit review; `main` must pass the chec
 - Locking a board cannot be undone.
 - If the same key also runs in some other signer, this system cannot know.
 - SOLO: a board failure means missed duties, then a move to a replacement if the board can still produce its retirement record, otherwise an exit. CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
-- CLUSTER relies on the arbiter and the time sources: a compromised arbiter together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
+- CLUSTER relies on the arbiter and the time sources: a compromised arbiter (its dongle's chip opened physically; a compromised service machine only delays votes) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
 - The fee recipient is checked in relay registrations always, and in a proposed block only when the client sends proof of the body (today, Nimbus). The builder's payment inside an MEV block is not checked.
 - After a sudden power loss a board may skip up to about an hour of duties. That is a missed duty, not a slashing.
 

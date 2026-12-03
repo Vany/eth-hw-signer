@@ -5,7 +5,7 @@ Both modes share the board, the firmware, the signing core, the key lifecycle an
 | | SOLO | CLUSTER |
 |---|---|---|
 | Boards per key | one | two, at two sites |
-| Third party | none | an arbiter board that holds no validator keys |
+| Third party | none | a service at a third site: a machine with an arbiter dongle that holds no validator keys |
 | Time | none | signed time from a quorum of independent sources |
 | Board or site failure | missed duties until the key moves, or exit | the other board takes over within a few epochs, no human |
 | Stolen or doubtful board | exit | exit; the board is also revoked and re-pinned at the arbiter and the partner |
@@ -43,6 +43,8 @@ A retired board never loads the key again. A first assignment has no previous ho
 
 Each key is loaded on **two boards at two sites**. Each site's key server keeps the ciphertext sealed for its own board.
 
+The **arbiter** is a locked dongle (a board of the same kind, with no signing rights) inside a service machine at a third site, outside A and B. One dongle votes for every key that service handles. The machine never votes: a vote is only the dongle's signature. The machine relays packets and keeps the service's records; compromising it can delay or withhold votes, never make the dongle vote twice in one term.
+
 ### Leases
 
 Time is cut into lease terms (default 2 epochs). For each term there are three voters: board A, board B and the arbiter. A board signs a block or an attestation **only while it holds two of the three votes** for the term the slot falls in, its own and one more. It checks the other vote itself, against the other voters' keys pinned in it by M-of-N command. The host asks for votes; the board refuses.
@@ -64,16 +66,25 @@ Time is cut into lease terms (default 2 epochs). For each term there are three v
 
 A CLUSTER board needs to know "now" for leases, so it gets signed time on its own challenge:
 
-- It makes a fresh nonce, and **n independent sources** with pinned keys sign the time over that nonce (natively or via Roughtime). It accepts only different pinned sources, only its own nonce, only valid signatures, and needs **q** answers (default n = 4, q = 2).
+- It makes a fresh nonce, and **n independent sources** with pinned keys sign the time over that nonce (natively or via Roughtime). It accepts only different pinned sources, only its own nonce, only valid signatures, and needs **q** answers (default n = 4, q = 3, counting one source per operator, not per server).
 - It takes the interval the answers bound; a liar can only widen it, and an interval wider than the limit is refused with an alert. Answers that disagree by more than 60 s are refused.
 - After that, "now" runs on the board's own counter with a bounded drift and a hardware clock check; a stopped or reset counter means "no time". Time is refreshed at least once per lease term.
-- The host's time is a hint, never trusted time. **The key server and the arbiter are never time sources.**
+- The arbiter dongle gets its own time the same way; the service machine only relays it.
+- The host's time is a hint, never trusted time. **The key server and the arbiter are never time sources** for the boards.
 
 SOLO uses none of this.
+
+### The service
+
+- **Heartbeat.** Each board sends the service a heartbeat. At load, a board whose last heartbeat is more than 15 minutes old is put on hold until the operator decides. The service's own downtime does not count, and a service restart does not reset a board's gap.
+- **Floors, raise only.** The service keeps, for each key, the floors each board of the pair reached, signed by that board's identity key. At load a board takes the higher of its own floors and the service's. The service cannot invent a board's floors (they are signed) or lower them (only the maximum counts); a compromised service can only cause refusals.
+- **End to end.** Board to board and board to service messages travel in a Noise channel between pinned identity keys; hosts and the service machine forward opaque bytes.
 
 ### Where CLUSTER can fail
 
 We say this openly:
+
+Here "the arbiter compromised" means the dongle's chip opened physically. A compromised service machine only delays or withholds votes and gives no pair.
 
 - **A slashable pair is possible** if the arbiter is compromised together with one host; if the arbiter is compromised and the link between the sites is cut, even with honest hosts; if the arbiter's vote log is rolled back without the power-on fence; or if q or more time sources lie while one host is compromised.
 - A compromised arbiter alone, with the link between sites intact, gives no pair. A compromised host alone, with an honest arbiter, gives no pair.

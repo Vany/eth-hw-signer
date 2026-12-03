@@ -38,6 +38,8 @@ A compromised host may ask a board to sign duties far ahead.
 
 When a CLUSTER board starts a new run of lease terms (its first lease, after a gap, after a takeover), it raises every key's floor to the start of that term and writes it before its first signature. Together with "the attestation's target must be the slot's own epoch", this is what keeps a takeover from producing a surround or a double vote, without passing any history from the old holder. Removing either rule in the model produces slashable pairs. See [standby-protocol.md](standby-protocol.md#3-the-take-over-floor).
 
+A CLUSTER board also takes, at load, the higher of its own floors and the floors the service holds for that key: floors each board of the pair reached, signed by that board's identity key. The service can only raise a floor, never lower or invent one; see [modes](modes.md#the-service).
+
 ## The second line on the host
 
 The host service keeps its own EIP-3076 database: at most one signature in flight per key, recorded before it goes to the board, with interchange v5 import and export. It is independent of the board and never gives the board its floors.
