@@ -52,7 +52,7 @@ Time is cut into lease terms (default 2 epochs). For each term there are three v
 - **One vote per term.** Each voter gives at most one holder its vote per term and writes the vote to flash before answering; the term only grows. Two holders in one term would need four votes from three voters.
 - **A vote names the holder's device key.** A voter votes only for the device key currently pinned with it, and a board accepts a lease only if both votes name its own device key.
 - **No votes in advance.** A voter votes for term *t* only if *t* is at most one term past its trusted "now". No time, no vote.
-- **Fence after power-on.** After any power-on, the arbiter and the voting boards do not vote for terms up to the boot term + 1, and do not accept stored lease certificates for them. A vote forgotten through a flash rollback therefore cannot make two holders.
+- **Fence after power-on.** After any power-on, the arbiter and the voting boards do not vote for terms up to the boot term + 1, and do not accept stored lease certificates for them. Every vote record carries its own integrity check, and the fence applies even when the record read at boot is torn, faulted or erased. A vote forgotten through a flash rollback or a power cut during its write therefore cannot make two holders.
 - **Start-of-run floor and slot-bound target.** See [slashing-protection.md](slashing-protection.md#cluster-the-start-of-run-floor).
 
 ### Failures
