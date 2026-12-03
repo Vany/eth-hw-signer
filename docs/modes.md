@@ -43,7 +43,7 @@ A retired board never loads the key again. A first assignment has no previous ho
 
 Each key is loaded on **two boards at two sites**. Each site's key server keeps the ciphertext sealed for its own board.
 
-The **arbiter** is a locked dongle (a board of the same kind, with no signing rights) inside a service machine at a third site, outside A and B. One dongle votes for every key that service handles. The machine never votes: a vote is only the dongle's signature. The machine relays packets and keeps the service's records; compromising it can delay or withhold votes, never make the dongle vote twice in one term.
+The **arbiter** is a locked dongle (a board of the same kind, with no signing rights) inside a service machine at a third site, outside A and B. One dongle votes for every key that service handles. The machine never votes: a vote is only the dongle's signature. The machine relays packets and keeps the service's records. Compromised only remotely, it can delay or withhold votes but not make the dongle vote twice in one term (preliminary, not yet measured on the bench). Physical access to the machine counts as an attack on the dongle.
 
 ### Leases
 
@@ -84,7 +84,7 @@ SOLO uses none of this.
 
 We say this openly:
 
-Here "the arbiter compromised" means the dongle's chip opened physically. A compromised service machine only delays or withholds votes and gives no pair.
+Here "the arbiter compromised" means a physical attack on the dongle: its chip opened, or its power, clock or flash tampered with by someone at the service machine. A service machine compromised only remotely delays or withholds votes and gives no pair (preliminary, not yet measured on the bench).
 
 - **A slashable pair is possible** if the arbiter is compromised together with one host; if the arbiter is compromised and the link between the sites is cut, even with honest hosts; if the arbiter's vote log is rolled back without the power-on fence; or if q or more time sources lie while one host is compromised.
 - A compromised arbiter alone, with the link between sites intact, gives no pair. A compromised host alone, with an honest arbiter, gives no pair.

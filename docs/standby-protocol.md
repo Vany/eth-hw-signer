@@ -5,7 +5,7 @@
 > What changed since the note was written:
 > - **§6 is closed in the specification:** a board gets signed time from a quorum of independent sources on its own nonce; a voter votes only up to one term past its trusted "now"; every vote names the holder's device key; and a voter re-pinned away from a board's key never votes for it again. A later run of the model checks the vote horizon and the device-key binding.
 > - **The power-on fence** (§5) now also covers the voting boards, not just the arbiter.
-> - **The arbiter is a dongle**, a locked board of the same kind as the signers with its votes in flash, inside a service machine at a third site. The machine only relays; "arbiter compromised" below means the dongle's chip opened. See [modes.md](modes.md#cluster-two-boards-and-an-arbiter).
+> - **The arbiter is a dongle**, a locked board of the same kind as the signers with its votes in flash, inside a service machine at a third site. The machine only relays; "arbiter compromised" below means a physical attack on the dongle. See [modes.md](modes.md#cluster-two-boards-and-an-arbiter).
 > - **Moving a key to a new board** uses the retirement record and the one-pending-move rule shared with SOLO; see [modes.md](modes.md#moving-a-key-to-another-board).
 >
 > The text below is otherwise kept as written on 2026-11-25.

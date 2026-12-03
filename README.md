@@ -133,7 +133,7 @@ Development lands on `main` without per-commit review; `main` must pass the chec
 - Locking a board cannot be undone.
 - If the same key also runs in some other signer, this system cannot know.
 - SOLO: a board failure means missed duties, then a move to a replacement if the board can still produce its retirement record, otherwise an exit. CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
-- CLUSTER relies on the arbiter and the time sources: a compromised arbiter (its dongle's chip opened physically; a compromised service machine only delays votes) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
+- CLUSTER relies on the arbiter and the time sources: a compromised arbiter (a physical attack on its dongle; a service machine compromised only remotely delays votes) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
 - The fee recipient is checked in relay registrations always, and in a proposed block only when the client sends proof of the body (today, Nimbus). The builder's payment inside an MEV block is not checked.
 - After a sudden power loss a board may skip up to about an hour of duties. That is a missed duty, not a slashing.
 
