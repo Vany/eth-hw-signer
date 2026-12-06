@@ -11,6 +11,7 @@ They can:
 - get valid attestations for a head of their choosing;
 - redirect block rewards where the fee recipient cannot be checked (a block signed by its header, without proof of the body);
 - in SOLO, get future duties signed within the jump limit, and step further by repeating requests (missed and pre-signed duties, no slashing).
+- push the floors of every key on a board ahead (in SOLO without bound; in CLUSTER up to the trusted-time horizon): one key stepped far ahead, then one unclean power loss makes the board's single flash bound every key's floor (missed duties, no slashing; the response is below).
 
 In CLUSTER the promise holds as long as the arbiter dongle is not physically attacked while that host is also compromised, and fewer than q time sources lie.
 
@@ -19,6 +20,7 @@ In CLUSTER the promise holds as long as the arbiter dongle is not physically att
 | Attacker | What stops them | What remains |
 |---|---|---|
 | Root on the host | the board parses, computes roots and keeps floors itself; the key never leaves the board in the clear | see above |
+| Root on the host, stepping floors ahead | the jump limit per request; the watcher's "signed ahead" alarm on the first step, and the alarm on an unexpected restart; exits never go through the board's floors (EIP-7002, or a VOLUNTARY_EXIT signed in advance) | floors pushed ahead for every key on the board, without bound in SOLO (in CLUSTER only up to the trusted-time horizon, unless q time sources lie) (one compromised session steps a key in seconds, and one unclean power loss spreads it to every key) until the incident response; the cost is replacing the keys (exit queue plus activation of the new deposits); never a slashing unless the board's flash is rolled back |
 | The key server compromised | it holds only ciphertext sealed by the board; reassignment needs M-of-N admin signatures; the board checks the retirement record itself | it can refuse service |
 | The network, USB | an encrypted, authenticated channel between pinned keys; every load proves identity | denial of service only |
 | A thief with a board taken out of the rack | the board is empty; a reload needs its identity, its rack host, the rack's address, and no revocation | a thief with the board **and** control of the rack host, until revocation |
@@ -26,6 +28,8 @@ In CLUSTER the promise holds as long as the arbiter dongle is not physically att
 | An attack in place (working on, or relaying, a board still in its rack) | the locked, alarmed rack and the tamper sensor; exit on doubt | time to extract the key versus the exit window; see [theft-and-exit.md](theft-and-exit.md#the-site-condition) |
 | CLUSTER: the arbiter compromised (a physical attack on the dongle: chip opened, or power, clock or flash tampered with at the service machine; the machine compromised only remotely delays votes, preliminary) | one vote per term, written before answering; a board needs two of three | a pair if the arbiter is compromised **with** a host, or with the link between sites cut |
 | CLUSTER: lying time sources | a quorum of q pinned sources, on the board's own nonce; a liar can only widen the interval | a pair if q or more lie **and** a host is compromised |
+
+**A compromised host is an incident.** It is declared by the watcher's "signed ahead" alarm or by any other evidence that the host is compromised. A compromised host does not mean the keys leaked. Still, every key on that board is exited and replaced by a new key: the old keys are not resumed, and no floor is ever lowered. The reason: the board may have released far-ahead signatures to the host, and a slashing needs no inclusion and has no age limit before the validator's withdrawable epoch. So any lower floor could produce a double vote or a surround. Exits don't use the board: an EIP-7002 request from the withdrawal address, or a VOLUNTARY_EXIT signed in advance and kept offline (for CSM, Ejector). An operator who resumes the old keys anyway does so at their own risk; the board still never lowers a floor. There is no rate limit on floor advance; this response replaces one.
 
 ## What we don't promise
 
