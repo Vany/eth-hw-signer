@@ -1,4 +1,8 @@
+[eth-hw-signer](../README.md) › [Docs](README.md) › Modes
+
 # Two modes: SOLO and CLUSTER
+
+> **Status: design.** Both modes are specified; neither has run on a board.
 
 Both modes share the board, the firmware, the signing core, the key lifecycle and the slashing rules. They differ in how many boards hold a key and what happens when one fails. Both ship together.
 
@@ -9,6 +13,25 @@ Both modes share the board, the firmware, the signing core, the key lifecycle an
 | Time | none | signed time from a quorum of independent sources |
 | Board or site failure | missed duties until the key moves, or exit | the other board takes over within a few epochs, no human |
 | Stolen or doubtful board | exit | exit; the board is also revoked and re-pinned at the arbiter and the partner |
+
+```mermaid
+flowchart LR
+    subgraph SOLO["SOLO: one key, one board"]
+        direction TB
+        SH["Host"] --- SB["Board<br/>the only holder of the key<br/>no clock"]
+    end
+    subgraph CLUSTER["CLUSTER: one key, two boards"]
+        direction TB
+        HA["Host A"] --- BA["Board A<br/>(site A)"]
+        HB["Host B"] --- BB["Board B<br/>(site B)"]
+        D["Arbiter dongle<br/>(site C, no validator keys)"]
+        BA <-. "votes" .-> BB
+        BA <-. "votes" .-> D
+        BB <-. "votes" .-> D
+    end
+```
+
+*In SOLO a key has exactly one holder. In CLUSTER both boards hold the key, and a board signs a block or an attestation only while it holds two of the three votes for the term the slot falls in. Specification: FR-64, FR-72, FR-95, FR-101.*
 
 ## SOLO: one key, one board
 
@@ -31,7 +54,7 @@ Used in SOLO for a planned replacement, and in CLUSTER when one of the pair is r
 1. **Stop and record, in one write.** The old board sets its stop flag and writes its exact floors for the key into flash as one atomic record. Otherwise it could sign once more after its floors were read, and that is a pair.
 2. It wipes the key from RAM and hands out the **retirement record**, signed with its identity key. It can hand it out again from flash after a reboot.
 3. **Re-import with the record's floors.** The key enters the new board the way it enters any new board: imported by the operator from their stored key. A ciphertext sealed for the old board cannot be opened by the new one. The new board refuses the import without the retirement record, checks the old board's signature on it, and takes its floors from it; the key server registers the new holder only with the record.
-4. **One pending move per key.** The key server accepts no new reassignment of a key until the current target has loaded it and returned a **load acknowledgement**: signed with its identity key, carrying the hash of the exact load command it acknowledges and its device id. The board repeats the acknowledgement until the server confirms it; repeating it is harmless, so a lost acknowledgement does not lock the key. A move therefore always has exactly one record, from the board that really held the key.
+4. **One pending move per key.** The key server accepts no new reassignment of a key until the current target has loaded it and returned a **load acknowledgement**: signed with its identity key, carrying the hash of the exact load command it acknowledges and its device id. A repeated transfer of the same ciphertext returns the same acknowledgement, so a lost acknowledgement does not lock the key. A move therefore always has exactly one record, from the board that really held the key.
 5. Reassignment itself is an M-of-N admin command, so a compromised key server cannot rewrite who held a key.
 6. The old board's identity key is destroyed only after an administrator has confirmed the record is checked and stored twice.
 
@@ -41,7 +64,23 @@ A retired board never loads the key again. A first assignment has no previous ho
 
 ## CLUSTER: two boards and an arbiter
 
-Each key is loaded on **two boards at two sites**. Each site's key server keeps the ciphertext sealed for its own board.
+```mermaid
+flowchart LR
+    subgraph A["Site A"]
+        HA["Host A"] --- BA["Board A"]
+    end
+    subgraph B["Site B"]
+        HB["Host B"] --- BB["Board B"]
+    end
+    subgraph C["Site C: the service"]
+        M["Service machine<br/>(relays, keeps records;<br/>never votes)"] --- D["Arbiter dongle<br/>(votes, no validator keys)"]
+    end
+    BA <-.->|"votes, heartbeat, floors<br/>(end-to-end channel)"| C
+    BB <-.->|"votes, heartbeat, floors"| C
+    BA <-.->|"votes"| BB
+```
+
+Each key is loaded on **two boards at two sites**, in one import ceremony: two ciphertexts, one sealed for each board, kept by one key server under one key record.
 
 The **arbiter** is a locked dongle (a board of the same kind, with no signing rights) inside a service machine at a third site, outside A and B. One dongle votes for every key that service handles. The machine never votes: a vote is only the dongle's signature. The machine relays packets and keeps the service's records. Compromised only remotely, it can delay or withhold votes but not make the dongle vote twice in one term (preliminary, not yet measured on the bench). Physical access to the machine counts as an attack on the dongle.
 
@@ -57,9 +96,9 @@ Time is cut into lease terms (default 2 epochs). For each term there are three v
 
 ### Failures
 
-- **A site fails:** the other board asks the arbiter for a vote on a term after the failed board's last term plus a margin, then starts a new run. The cost is a few epochs of missed duties (up to about 8 in the model), not slashing. The failed board owes nothing to the other.
+- **A site fails:** the other board asks the arbiter for a vote on a term after the failed board's last term plus a margin, then starts a new run. The cost is a few epochs of missed duties, not slashing. The failed board owes nothing to the other.
 - **Only the arbiter is down:** signing continues. **Only the link between sites is down:** the active board renews with the arbiter's vote. **Split brain without the arbiter:** both stop at the end of the term.
-- **Revoking a board in a pair** (decommissioning, or alongside the exit on theft) is complete only when both the arbiter and the partner have re-pinned and acknowledged it. Each acknowledgement carries the highest term it voted for the revoked device key, and the successor takes only later terms. If both acknowledgements don't arrive within 2 terms, the validator exits. After a completed revocation a stolen board gets no lease for slots beyond about one more term (~25 minutes at 2-epoch terms), as long as the arbiter and the time quorum are honest (see [Where CLUSTER can fail](#where-cluster-can-fail)).
+- **Revoking a board in a pair** (decommissioning, or alongside the exit on theft) is complete only when both the arbiter and the partner have re-pinned and acknowledged it. Each acknowledgement carries the highest term it voted for the revoked device key, and the successor takes only later terms. If either acknowledgement has not arrived within 2 terms of the command's delivery, the validator exits. After a completed revocation a stolen board gets no lease for slots beyond about one more term (~25 minutes at 2-epoch terms), as long as the arbiter and the time quorum are honest (see [Where CLUSTER can fail](#where-cluster-can-fail)).
 - **Capacity:** after a site failure each remaining board carries about twice its keys. Whether that fits in the attestation window is what the benchmark decides; if not, duties are missed until the site is back.
 
 ### Time
@@ -92,3 +131,10 @@ Here "the arbiter compromised" means a physical attack on the dongle: its chip o
 - During long non-finality, the start-of-run floor can block attestations after a takeover. The cost is availability; we do not promise a takeover time during non-finality.
 
 The arbiter stands outside both sites; time sources sit in different failure domains.
+
+## See also
+
+- [Slashing protection](slashing-protection.md): the floors, and why a takeover cannot produce a pair.
+- [Key lifecycle](key-lifecycle.md): loading a key and the hand-out rule both modes share.
+- [Theft and exit](theft-and-exit.md): what happens to a stolen or doubtful board.
+- [Specification](specification.md), §3, §5 and §6.

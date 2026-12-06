@@ -1,6 +1,10 @@
+[eth-hw-signer](../README.md) › [Docs](README.md) › Threat model
+
 # Threat model: what we promise and what we don't
 
-Status: preliminary. Everything about chip protection is a trust boundary not yet confirmed by code or by measurement on hardware.
+> **Status: preliminary.** Everything about chip protection is a trust boundary not yet confirmed by code or by measurement on hardware.
+
+The attacker we design against holds root on the signing host. This page states what such an attacker can and cannot get, then goes attacker by attacker, and ends with what we explicitly do not promise.
 
 ## What we promise
 
@@ -10,7 +14,7 @@ They can:
 - stop signing;
 - get valid attestations for a head of their choosing;
 - redirect block rewards where the fee recipient cannot be checked (a block signed by its header, without proof of the body);
-- in SOLO, get future duties signed within the jump limit, and step further by repeating requests (missed and pre-signed duties, no slashing).
+- in SOLO, get future duties signed within the jump limit, and step further by repeating requests (missed and pre-signed duties, no slashing);
 - push the floors of every key on a board ahead (in SOLO without bound; in CLUSTER up to the trusted-time horizon): one key stepped far ahead, then one unclean power loss makes the board's single flash bound every key's floor (missed duties, no slashing; the response is below).
 
 In CLUSTER the promise holds as long as the arbiter dongle is not physically attacked while that host is also compromised, and fewer than q time sources lie.
@@ -20,11 +24,12 @@ In CLUSTER the promise holds as long as the arbiter dongle is not physically att
 | Attacker | What stops them | What remains |
 |---|---|---|
 | Root on the host | the board parses, computes roots and keeps floors itself; the key never leaves the board in the clear | see above |
-| Root on the host, stepping floors ahead | the jump limit per request; the watcher's "signed ahead" alarm on the first step, and the alarm on an unexpected restart; exits never go through the board's floors (EIP-7002, or a VOLUNTARY_EXIT signed in advance) | floors pushed ahead for every key on the board, without bound in SOLO (in CLUSTER only up to the trusted-time horizon, unless q time sources lie) (one compromised session steps a key in seconds, and one unclean power loss spreads it to every key) until the incident response; the cost is replacing the keys (exit queue plus activation of the new deposits); never a slashing unless the board's flash is rolled back |
+| Root on the host, stepping floors ahead | the jump limit per request; the watcher's "signed ahead" alarm on the first step, and the alarm on an unexpected restart; exits never go through the board's floors (EIP-7002, or a VOLUNTARY_EXIT signed in advance) | the floors of every key on the board pushed ahead until the incident response: one compromised session steps a key ahead in seconds, and one unclean power loss spreads that to every key; without bound in SOLO, and in CLUSTER only up to the trusted-time horizon unless q time sources lie. The cost is replacing the keys (exit queue plus activation of the new deposits), never a slashing unless the board's flash is rolled back |
 | The key server compromised | it holds only ciphertext sealed by the board; reassignment needs M-of-N admin signatures; the board checks the retirement record itself | it can refuse service |
 | The network, USB | an encrypted, authenticated channel between pinned keys; every load proves identity | denial of service only |
 | A thief with a board taken out of the rack | the board is empty; a reload needs its identity, its rack host, the rack's address, and no revocation | a thief with the board **and** control of the rack host, until revocation |
 | A thief who opens the case | the tamper sensor; the board zeroes its identity key and the chip erases key RAM | defeating the sensor while the board is off; a power cut during the zeroing; fast glitches |
+| A lab with a board carried off powered down | the board holds no validator key; revocation, targeted within 12 h of the alert, closes the key server to it; a persistently lowered chip lock burns the identity key at the next power-on (preliminary) | a lab that extracts a key (two faults or a laser; about a week by analogy with PSA evaluation classes, not evaluated) before detection plus revocation. The condition is plausible, not proven, and holds only while the ciphertexts exist only in the key server and its snapshots; see [theft-and-exit.md](theft-and-exit.md#a-board-carried-off-powered-down) |
 | An attack in place (working on, or relaying, a board still in its rack) | the locked, alarmed rack and the tamper sensor; exit on doubt | time to extract the key versus the exit window; see [theft-and-exit.md](theft-and-exit.md#the-site-condition) |
 | CLUSTER: the arbiter compromised (a physical attack on the dongle: chip opened, or power, clock or flash tampered with at the service machine; the machine compromised only remotely delays votes, preliminary) | one vote per term, written before answering; a board needs two of three | a pair if the arbiter is compromised **with** a host, or with the link between sites cut |
 | CLUSTER: lying time sources | a quorum of q pinned sources, on the board's own nonce; a liar can only widen the interval | a pair if q or more lie **and** a host is compromised |
@@ -48,3 +53,10 @@ In CLUSTER the promise holds as long as the arbiter dongle is not physically att
 - **No independent audit** is part of the grant; a peer audit comes before any mainnet recommendation.
 - **Whoever holds the admin-key threshold** and the host can, after the delay, do dangerous operations; the delay helps only if the alert reaches someone.
 - **The fee recipient inside an MEV block** (the builder's payment) is not checked.
+
+## See also
+
+- [Theft and exit](theft-and-exit.md): the stolen-board cases and the site condition.
+- [Modes](modes.md#where-cluster-can-fail): where CLUSTER can fail.
+- [Slashing protection](slashing-protection.md): the far future and the jump limit.
+- [Specification](specification.md), §11 and the L-table of accepted limits.

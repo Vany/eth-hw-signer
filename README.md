@@ -6,11 +6,10 @@
 
 The host can be fully compromised and still not get a validator key or a slashable signature.
 
-> **Status: early.** The design is written down and a software model of it is checked against slashing scenarios. Nothing runs on a physical board yet: the first step is the signing benchmark on the real chip. See [Status](#status).
-
----
-
-## How it fits
+- **Drop-in.** Lighthouse, Teku, Nimbus, Prysm and Lodestar are to use it as a Web3Signer-compatible remote signer, with no patches (the five-client demo is still to do).
+- **The board decides.** It parses every duty, computes the signing root itself and keeps its own slashing protection in flash. It never signs a bare hash from the host.
+- **Keys leave the chip only sealed.** Once imported, a validator key leaves the board only as ciphertext, sealed under a key bound to the chip. There is no export command, and a board without power holds no validator key. Physical attacks on the chip are covered in the threat model.
+- **Two modes, open and cheap.** **SOLO** (one key, one board) and **CLUSTER** (two boards at two sites plus an arbiter at a third, takeover with no human in the loop). Apache-2.0; a development kit costs about $90.
 
 ```mermaid
 flowchart LR
@@ -19,15 +18,23 @@ flowchart LR
     B1["Board 1<br/>STM32U585"]
     B2["Board 2<br/>STM32U585"]
     BN["…"]
-    KS(["key server<br/>(ciphertexts only, used at boot)"])
+    KS(["key server<br/>(ciphertexts only, used at boot<br/>or after a lost session)"])
     VC -- "remote-signing API v1.4+<br/>(Web3Signer-compatible)" --> HS
     HS -- "USB, encrypted<br/>and authenticated" --> B1
     HS --> B2
     HS --> BN
-    KS -. "sealed key, at boot,<br/>to its holder" .-> B1
+    KS -. "sealed key, at boot or after<br/>a lost session, to its holder" .-> B1
 ```
 
-Validator clients need no changes: to them this is just a remote signer. The host service queues duties and passes each one to the board that holds the key. **The board makes every decision that matters.**
+> **Status: early.** The specification is written and public, and the host service has run on a Hoodi test stand with a software backend. Nothing runs on a physical board yet: the first step is the signing benchmark on the real chip. See [Status](#status).
+
+**[Documentation](docs/README.md)** · [Specification](docs/specification.md) · [Architecture](docs/architecture.md) · [Modes](docs/modes.md) · [Key lifecycle](docs/key-lifecycle.md) · [Slashing protection](docs/slashing-protection.md) · [Theft and exit](docs/theft-and-exit.md) · [Threat model](docs/threat-model.md)
+
+---
+
+## How it fits
+
+Validator clients need no changes: to them this is just a remote signer. The host service queues duties and passes each one to the board that holds the key. **The board makes every decision that matters.** Details: [docs/architecture.md](docs/architecture.md).
 
 ## What the board guarantees
 
@@ -73,12 +80,9 @@ A Discovery kit costs about $90. At ~100 validators per board that is under $1 o
 ## Status
 
 **Done**
-- Internal specification: both modes, device protocol, slashing protection, threat model.
-- Host service: remote-signing API endpoints, signing core with EIP-2333/2334 derivation, EIP-3076 rules, Electra types; a software backend with a persistent EIP-3076 slashing database and a Vault key source, used on our Hoodi test stand; 284 tests passing.
+- Specification: both modes, device protocol, slashing protection, threat model. It is public: [docs/specification.md](docs/specification.md) (normative).
+- Host service: remote-signing API endpoints, signing core with EIP-2333/2334 derivation, EIP-3076 rules, Electra types; a software backend with a persistent EIP-3076 slashing database and a Vault key source, used on a Hoodi test stand; 284 tests passing.
 - Firmware proof of concept: BLS signing in an emulator, matching our signing core and an independent reference (signing path only).
-- Software model of the design: simulated boards, key server, arbiter, time sources and chain view, real BLS signatures, an independent slashing checker. Guards are checked with deliberately broken variants that must turn the checker red, so a passing run is not a blind test; for the current specification that round is in progress.
-
-**Simulation so far.** The two-site design (now CLUSTER) passed 26 kinds of failure and attack, 186 scenario variants, with no slashable pair where none should exist: [docs/standby-protocol.md](docs/standby-protocol.md). The one-board design (now SOLO) passed the theft-and-exit path in 720 runs with no slashable pair. Both modes are now being brought into line with the current specification in the same model.
 
 **Not done yet**
 - [ ] Signing benchmark on the STM32U585, with a sizing table
@@ -86,6 +90,33 @@ A Discovery kit costs about $90. At ~100 validators per board that is under $1 o
 - [ ] Devnet demo with all five clients
 - [ ] 30 days of live duties on Hoodi
 - [ ] First signed reproducible release
+
+## Limits
+
+- The boundary is a general-purpose security microcontroller, not a certified secure element running our code. It stops a remote attacker on the host. Against a lab working on a board in place it buys time, not certainty: see [docs/theft-and-exit.md](docs/theft-and-exit.md). Racks must be locked and alarmed. There is no remote attestation.
+- Locking a board cannot be undone.
+- If the same key also runs in some other signer, this system cannot know.
+- SOLO: a board failure means missed duties, then a move to a replacement if the board can still produce its retirement record, otherwise an exit. CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
+- CLUSTER relies on the arbiter and the time sources: a compromised arbiter (a physical attack on its dongle; a service machine compromised only remotely delays votes, preliminary) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
+- The fee recipient is checked in builder registrations always, and in a proposed block only when the client sends proof of the body (today, Nimbus). The builder's payment inside an MEV block is not checked. From the Gloas fork (ePBS; not yet scheduled on mainnet) the board also checks the fee recipient in its own payload envelope, and the builder's fee recipient becomes checkable through the proposer preferences and the bid.
+- After a sudden power loss a board may skip up to about an hour of duties. That is a missed duty, not a slashing.
+
+## DVT
+
+The signer is DVT-compatible by design: to the board, a DVT key share is just another BLS key. An Obol cluster member runs a stock validator client behind Charon, so it can keep its share on a board. We will test this on Hoodi, and check SSV the same way. DVT is not a second copy of a key and does not replace CLUSTER.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/README.md](docs/README.md) | The documentation index and a suggested reading order |
+| [docs/architecture.md](docs/architecture.md) | Components, the signing path, admin commands, the device protocol, self-attestation |
+| [docs/modes.md](docs/modes.md) | SOLO and CLUSTER: leases, the arbiter, time, the service, where CLUSTER can fail |
+| [docs/key-lifecycle.md](docs/key-lifecycle.md) | Where each secret lives, loading a key, power loss, tampering, revocation |
+| [docs/slashing-protection.md](docs/slashing-protection.md) | Floors in the board, the bound written ahead, the far future, the start-of-run floor, the host's second line |
+| [docs/theft-and-exit.md](docs/theft-and-exit.md) | Layers against a stolen board, exit on doubt, a young validator, the site condition |
+| [docs/threat-model.md](docs/threat-model.md) | What we promise, what we don't, attacker by attacker |
+| [docs/specification.md](docs/specification.md) | The full specification (normative), with a map of where each part is explained |
 
 ## Host service: what is in this repository
 
@@ -97,7 +128,9 @@ The host side, in Rust. It does not talk to a board yet: today the signing backe
 | `device` (`signer-device`) | Remote-signing API v1.4 request types, fork schedules (mainnet, Sepolia, Hoodi), the `DeviceClient` trait and backends: `mock` (deterministic, not cryptographic), `soft` (real BLS with keys in process memory, a persistent EIP-3076 slashing database, **testnets only**), `emulator` (stub) |
 | `router` (`signer-router`) | The HTTP service ([Ethereum Remote Signing API v1.4](https://github.com/ethereum/remote-signing-api), Web3Signer-compatible): `GET /upcheck`, `GET /api/v1/eth2/publicKeys`, `POST /api/v1/eth2/sign/{identifier}`; key sources for `soft`: EIP-2335 keystores or HashiCorp Vault KV v2 with client-certificate auth; the `vault-put` subcommand imports keystores into Vault |
 
-Build and test (Rust 1.100.0, pinned in `rust-toolchain.toml`; `blst` needs a C compiler):
+### Build and test
+
+Rust 1.100.0, pinned in `rust-toolchain.toml`; `blst` needs a C compiler.
 
 ```sh
 cargo fmt --all -- --check
@@ -115,31 +148,19 @@ scripts/dev.sh                                    # scripts/test.sh: the test su
 scripts/dev.sh cargo build -p signer-core --target thumbv8m.main-none-eabihf
 ```
 
+### Running the router
+
 `signer-router --device-backend <mock|soft|emulator> --key-map <file>` maps `0x`-prefixed public keys to device ids (TOML or JSON) and listens on `127.0.0.1:9000` by default. `--device-backend` is required, so nobody runs the mock by accident:
 
 - `mock` returns fake signatures and says so in the log (`WARN backend=mock: signatures are FAKE`). It is for wiring tests against a validator client, not for real duties, and has no slashing protection.
-- `soft` signs with real BLS keys decrypted into process memory. It needs `--slashing-db <file>` (EIP-3076 interchange, created once with `--slashing-db-create`) and `--genesis-validators-root 0x…`, and it refuses mainnet. **Insecure by design: testnets only, never real validator keys.** It is what runs our Hoodi test stand until a board does.
+- `soft` signs with real BLS keys decrypted into process memory. It needs `--slashing-db <file>` (EIP-3076 interchange, created once with `--slashing-db-create`) and `--genesis-validators-root 0x…`, and it refuses mainnet. **Insecure by design: testnets only, never real validator keys.** It is the backend the Hoodi test stand has run on.
 - `emulator` is a stub.
 
 `--help` lists every flag.
 
 ### Review policy
 
-Development lands on `main` without per-commit review; `main` must pass the checks above. Every release gets a named human review before it is tagged.
-
-## Limits
-
-- The boundary is a general-purpose security microcontroller, not a certified secure element running our code. It stops a remote attacker on the host. Against a lab working on a board in place it buys time, not certainty: see [docs/theft-and-exit.md](docs/theft-and-exit.md). Racks must be locked and alarmed. There is no remote attestation.
-- Locking a board cannot be undone.
-- If the same key also runs in some other signer, this system cannot know.
-- SOLO: a board failure means missed duties, then a move to a replacement if the board can still produce its retirement record, otherwise an exit. CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
-- CLUSTER relies on the arbiter and the time sources: a compromised arbiter (a physical attack on its dongle; a service machine compromised only remotely delays votes, preliminary) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
-- The fee recipient is checked in relay registrations always, and in a proposed block only when the client sends proof of the body (today, Nimbus). The builder's payment inside an MEV block is not checked.
-- After a sudden power loss a board may skip up to about an hour of duties. That is a missed duty, not a slashing.
-
-## DVT
-
-The signer is DVT-compatible by design: to the board, a DVT key share is just another BLS key. An Obol cluster member runs a stock validator client behind Charon, so it can keep its share on a board. We will test this on Hoodi, and check SSV the same way. DVT is not a second copy of a key and does not replace CLUSTER.
+The maintainer approves every change to the firmware and the signing path before it lands on `main`, and `main` must pass the checks above. Every release gets a named human review before it is tagged.
 
 ## License
 

@@ -1,6 +1,10 @@
+[eth-hw-signer](../README.md) › [Docs](README.md) › Theft and exit
+
 # Theft and exit
 
-Status: design. The exit path passes in the software model; nothing here has run on hardware.
+> **Status: design.** Nothing here has run on hardware.
+
+A stolen board should come up empty and unable to get its key back without its rack host, and not at all once revoked; and a doubtful one is not argued with: its keys exit. This page lists the layers a thief has to get through, what counts as doubt, how an exit is done and confirmed, and the conditions a site must meet.
 
 ## Layers against a stolen board
 
@@ -23,12 +27,23 @@ Honestly, in practice this means a thief needs **the board plus control of the r
 Every key gets a **pre-signed voluntary exit** (EIP-7044), made before its first duty and kept in two encrypted offline copies.
 
 **Doubt is a fact in hand,** not a feeling about the host:
-- a board not physically found within a set time (default 24 h; 72 h for a remote site);
+- a board not physically found within a set time (default 24 h; 72 h for a remote site; 4 h if the monotonic-counter test fails);
 - a broken seal or a failed on-site check;
 - a board that has zeroed its own identity key;
 - a signature on chain that is not in the board's own floors.
 
 Symptoms of the host alone are not doubt. The deadline is a limit, not a required wait: the exit can start earlier.
+
+```mermaid
+flowchart LR
+    D["Doubt: a fact in hand<br/>(board not found in time, broken seal<br/>or failed on-site check, zeroed identity key, a signature on chain<br/>not in the board's floors)"] --> R["Revoke the board at the key server;<br/>mark its keys burned"]
+    D --> X["Exit: broadcast the pre-signed exit,<br/>or an EIP-7002 request"]
+    D --> N["Never load the key<br/>into any signer again"]
+    X --> C["Confirmed: exit_epoch on chain"]
+    C --> W["Done: a watcher sees the<br/>withdrawable epoch pass"]
+```
+
+*A young validator's exit is held until it becomes valid ([below](#a-young-validator)); in CLUSTER the board is also re-pinned at the arbiter and the partner ([modes.md](modes.md#failures)). Specification: FR-59, FR-61, FR-75, FR-80, FR-103.*
 
 On theft or doubt, in parallel:
 1. revoke the board at the key server, and mark its keys burned;
@@ -37,7 +52,7 @@ On theft or doubt, in parallel:
 
 The exit must be **confirmed**: the chain shows an `exit_epoch`. A validator can be slashed until `withdrawable_epoch` = `exit_epoch` + 256 epochs (~27 h), so until then there must be no second signer of that key anywhere. The exit counts as done only when a watcher sees the withdrawable epoch pass on chain.
 
-Why this is safe: until withdrawable, a stolen board signs only what its own floors allow, and no other signer of that key exists, so there is nothing to pair its signatures with. In the software model the theft-and-exit path showed **no slashable pair in 720 runs**; disabling the guards does produce pairs, and the checker catches them.
+Why this is safe: until withdrawable, a stolen board signs only what its own floors allow, and no other signer of that key exists, so there is nothing to pair its signatures with.
 
 ## A young validator
 
@@ -49,11 +64,28 @@ The STM32U585 is a general-purpose microcontroller with TrustZone, not a secure 
 
 > time to extract the key from a board on site > detection + the rest of the activation period (young validators) + the exit queue + 256 epochs
 
-The exit queue is not ours. On 2 December 2026 (13:28 UTC, read from a public beacon node and validatorqueue.com) a new exit waited about 9 days; the longest so far was about 46.6 days (12 September 2025, validatorqueue.com history). The wait is the queue plus 256 epochs (~27 h) until the key can no longer be slashed. When the queue is long, the margin rests on the site, not the chip: we watch the queue and, above a set length, tighten physical protection so that detection takes minutes. We have no measured lower bound for the time to extract a key from the chip.
+The exit queue is not ours. The wait is the queue plus 256 epochs (~27 h) until the key can no longer be slashed. When the queue is long, the margin rests on the site, not the chip: detection within minutes and physical protection. We have no measured lower bound for the time to extract a key from the chip.
 
 A thief gains nothing either way: rewards and withdrawals don't go to them, so a slashing would be damage, not theft.
 
+## A board carried off powered down
+
+A board that is off holds no validator key. To use it, a thief needs the identity key or the sealing key extracted from the chip **and** the key server to hand out a ciphertext, and revocation stops that. So the requirement is
+
+> time to extract a key from the chip > time to detect the theft + time for administrators to decide and revoke
+
+The administrators' target is to revoke within 12 hours of the alert. Lowering the readout protection by one fault is not enough: a persistent lowering makes the board burn its own identity key at the next power-on, and even at level 1 the protected flash and SRAM2 are not readable by debug (both *preliminary*: read from ST's reference manual, not tested on the chip; see [key-lifecycle.md](key-lifecycle.md#lock-check-at-every-power-on)). By design, reaching the key takes two faults or a laser; one fault, rated at up to a day for a prepared lab, gives only level 1. A lab can prepare in advance on bought chips, so only the time spent on the one stolen board races revocation. By analogy with the evaluation classes of the PSA certification scheme, that is up to about a week for a prepared lab; it lies outside the scope the chip was certified for and has not been evaluated, and none of these numbers is a measured bound. So the condition is plausible, **not proven**. It also holds only if the board's ciphertexts exist only in the key server's live store and its snapshots and backups, which are kept under the same access as the live store and for at most 7 days (default). They must never sit in a host cache, the import tool or a stray backup; any such copy turns this case into the site condition (exit). A snapshot still holds a revoked board's ciphertexts until it expires; reading it is the same breach as reading the live store, so an extracted KEK plus such a snapshot is the site condition (exit), not this case.
+
+A board taken while running, or attacked in place, is the site condition above, not this case: revocation does not stop a running board.
+
 ## Still open, and stated as such
 
-- Rollback or cloning of a board's flash by someone with physical access is closed only by a hardware monotonic counter, which we still have to test. Until then any physical access counts as doubt, which means exit.
+- Rollback or cloning of a board's flash by someone with physical access is closed only by a hardware monotonic counter, which we still have to test. If that test does not pass, a board not physically found within 4 h counts as doubt (instead of 24 h or 72 h), which means exit.
 - None of this runs on hardware yet. The key wipe on a broken session, the tamper sensor and the stolen-board case are acceptance tests for the first hardware milestone.
+
+## See also
+
+- [Key lifecycle](key-lifecycle.md): loading a key, tampering, revocation and hold.
+- [Threat model](threat-model.md): every attacker and what remains.
+- [Modes](modes.md): revoking a board in a CLUSTER pair.
+- [Specification](specification.md), §4 (theft layers, revocation and exit) and NFR-24, NFR-25.

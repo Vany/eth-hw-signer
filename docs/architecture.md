@@ -1,8 +1,31 @@
+[eth-hw-signer](../README.md) › [Docs](README.md) › Architecture
+
 # Architecture
 
-Status: design. The host service and the signing core exist; the board firmware does not yet. Everything here describes the specification that the first hardware milestone is accepted against.
+> **Status: design.** The host service and the signing core exist; the board firmware does not yet. Everything here describes the specification that the first hardware milestone is accepted against.
+
+The board makes every decision that matters. Beside it, only the admin keys are trusted, and in CLUSTER the arbiter dongle and a quorum of time sources (see the table). The host, USB, the network and the key server are treated as hostile transport: they can deny service, but cannot get a key or a slashable signature. What a compromised host can still do is in the [threat model](threat-model.md). This page names the parts, follows one signature through them, and lists the commands and messages a board accepts and produces.
 
 ## Components
+
+```mermaid
+flowchart LR
+    subgraph RACK["Operator's rack"]
+        VC["Validator client"] -- "remote-signing API" --> HS["Host service<br/>queue · second-line EIP-3076 database<br/>(not trusted for safety)"]
+        HS -- "encrypted, authenticated USB channel<br/>to the pinned rack host's key" --> B["Board<br/>parses · computes the root · floors · signs<br/>(trusted for safety)"]
+    end
+    KS[("Key server<br/>ciphertexts only")] -. "sealed key, at boot or after<br/>a lost session, relayed by the host" .-> HS
+    ADM["Admin tool, offline<br/>admin keys in hardware tokens"] -. "signed admin commands,<br/>passed on by the host" .-> HS
+    B -. "signed status,<br/>on the watcher's nonce" .-> W["Watcher<br/>(second machine, own node)"]
+    subgraph CL["CLUSTER only"]
+        ARB["Arbiter dongle<br/>(service machine, third site)"]
+        TS["Time sources<br/>(independent networks)"]
+    end
+    B <-. "votes, end to end<br/>(with the arbiter and the partner board)" .-> ARB
+    TS -. "signed time on the board's own challenge" .-> B
+```
+
+*Dashed lines carry signed or sealed data. The board checks commands, votes and time against keys pinned in it, and opens a sealed key only with its own chip-bound key and only if the key is on its list. Hosts relay. The CLUSTER service's heartbeat and floors are in [modes.md](modes.md#the-service). Specification: FR-1, FR-6, FR-7, FR-11, FR-14, FR-55, FR-64, FR-72, FR-76, FR-96.*
 
 | Component | Where | Trusted for safety? | What it does |
 |---|---|---|---|
@@ -17,6 +40,20 @@ Status: design. The host service and the signing core exist; the board firmware 
 The host, USB, the network and the key server are hostile transport. What they can do to us is stop signing. Every decision that matters is made inside the board, against keys pinned in it: the rack host's key, the admin keys, the key server's key, and in CLUSTER the other voters' keys and the time sources' keys.
 
 ## The signing path
+
+```mermaid
+sequenceDiagram
+    participant VC as Validator client
+    participant HS as Host service
+    participant B as Board
+    VC->>HS: typed sign request (remote-signing API)
+    Note over HS: own EIP-3076 check,<br/>request recorded
+    HS->>B: request, over the encrypted USB channel
+    Note over B: parse, compute the signing root,<br/>domain list, floors and limits,<br/>lease and time (CLUSTER), policy, filter
+    Note over B: record the floors (flash bound first,<br/>if reached), then unwrap the key,<br/>sign, re-wrap, wipe
+    B->>HS: signature
+    HS->>VC: signature
+```
 
 1. A stock validator client sends a typed request to the host service (remote-signing API v1.4, Web3Signer-compatible).
 2. The host service checks its own EIP-3076 database, records the request, and forwards it to the board that holds the key over an encrypted, authenticated USB channel.
@@ -44,6 +81,7 @@ There are no buttons and no screen. A board changes what it may do only through 
 - **Signing filter.** Beyond the fixed policy, an operator may set a small filter program (classic BPF) at initialisation. It can only refuse more; a broken program or a fault means refusal, never a signature the core alone would refuse.
 - Any single admin key can cancel a pending widening command. The watcher sees a pending command before it runs.
 - Commands are bound to the device and the network, carry a strictly increasing counter, and name the generation of the admin set, so a captured command cannot be replayed.
+- **Signature schemes.** Admin keys and the recovery key are Ed25519 (RFC 8032), because the hardware tokens they live in sign Ed25519 and P-256, not BLS12-381; P-256 is not in v1. An M-of-N command carries a list of distinct signatures (at most 8), each checked on its own, and the board only verifies them. The board's identity key is one BLS12-381 key; it also signs CLUSTER votes and time messages. Every message it signs starts with its own purpose label, and no label is a prefix of another.
 
 ## The board talks only in a closed list
 
@@ -58,3 +96,10 @@ USB CDC-ACM; on top of it, a Noise channel between pinned keys, carrying SSZ-fra
 On a request with a nonce, a board returns a signed token (COSE_Sign1, an EAT) under its identity key: the nonce, the board id, a hash of its identity public key, hashes of its firmware images and release, the readout-protection level and secure-boot state, the mode, and a hash of its pinned configuration, filter included. The token is not required to load a key. A verifier tool, a registry extract signed with admin keys and reproducible-build hashes let anyone check it.
 
 This is self-attestation: the firmware reports on itself, with no chip-vendor root behind it. It rests on our key ceremony and reproducible builds. It is **not** a hardware root of trust like a TEE: a release signed with our key could lie, and an identity key extracted physically could forge tokens.
+
+## See also
+
+- [Key lifecycle](key-lifecycle.md): where each secret lives, loading a key, tampering.
+- [Modes](modes.md): SOLO and CLUSTER, leases, the arbiter and time.
+- [Slashing protection](slashing-protection.md): the floors the board checks on every signature.
+- [Specification](specification.md), §1, §4, §8 and §9.
