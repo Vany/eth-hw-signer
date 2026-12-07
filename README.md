@@ -6,10 +6,10 @@
 
 The host can be fully compromised and still not get a validator key or a slashable signature.
 
-- **Drop-in.** Lighthouse, Teku, Nimbus, Prysm and Lodestar are to use it as a Web3Signer-compatible remote signer, with no patches (the five-client demo is still to do).
+- **Drop-in.** Lighthouse, Teku, Nimbus, Prysm and Lodestar work with it as a Web3Signer-compatible remote signer, no patches (the five-client demo is still to do).
 - **The board decides.** It parses every duty, computes the signing root itself and keeps its own slashing protection in flash. It never signs a bare hash from the host.
 - **Keys leave the chip only sealed.** Once imported, a validator key leaves the board only as ciphertext, sealed under a key bound to the chip. There is no export command, and a board without power holds no validator key. Physical attacks on the chip are covered in the threat model.
-- **Two modes, open and cheap.** **SOLO** (one key, one board) and **CLUSTER** (two boards at two sites plus an arbiter at a third, takeover with no human in the loop). Apache-2.0; a development kit costs about $90.
+- **Two modes, open and cheap.** **SOLO** (each key on exactly one board) and **CLUSTER** (two boards at two sites plus an arbiter at a third, takeover with no human in the loop). Apache-2.0; a development kit costs about $90.
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ Validator clients need no changes: to them this is just a remote signer. The hos
 
 | | |
 |---|---|
-| 🔒 **The key stays in the board** | A key is imported by a command signed with admin keys kept in hardware tokens, off the server. The board seals it under a key derived inside the chip (the STM32U5 hardware-unique key, which software cannot read) and returns only ciphertext. There is no export command. The key server stores only that ciphertext and hands it out only when the board boots. In the board's RAM the key stays encrypted; it is decrypted for one signature and wiped. Cut the power or break the session with its host, and the key is gone from the board. |
+| 🔒 **The key stays in the board** | A key is imported by a command signed with admin keys kept in hardware tokens, off the server. The board seals it under a key derived inside the chip (the STM32U5 hardware-unique key, which software cannot read) and returns only ciphertext. There is no export command. The key server stores only that ciphertext and hands it out at boot or after a lost session. In the board's RAM the key stays encrypted; it is decrypted for one signature and wiped. Cut the power or break the session with its host, and the key is gone from the board. |
 | 🧮 **The board computes what it signs** | It parses the request and derives the signing root itself, from the fork schedule it stores. It never signs a bare hash from the host. |
 | 🛡️ **Slashing protection lives in the board** | The board keeps its floors in flash. They only move forward and are written before a signature is released; a crash in the middle of the write counts as signed. The host's usual EIP-3076 database stays as a second, independent check. |
 | ⛔ **Dangerous messages are refused** | Only validator duties are signed. Exits, deposits and withdrawal-credential changes are always refused. Loading a key onto a board, moving it, or changing the policy (fee recipient, gas-limit range) needs M-of-N admin signatures and a delay the board enforces, which survives a reboot. |
@@ -51,7 +51,7 @@ Validator clients need no changes: to them this is just a remote signer. The hos
 
 Both ship together.
 
-- **SOLO: one key, one board.** No standby, no failover and no clock. A board with its own floors in flash cannot produce a slashable pair by itself, so SOLO never allows a second signer. A failed board means missed duties. If it can still produce its signed retirement record, the key moves to a replacement in an operator ceremony; otherwise the validator exits.
+- **SOLO: each key on exactly one board.** No standby, no failover and no clock. A board with its own floors in flash cannot produce a slashable pair by itself, so SOLO never allows a second signer. A failed board means missed duties until the key is moved to a replacement board (see [docs/key-lifecycle.md](docs/key-lifecycle.md)).
 - **CLUSTER: two boards, two sites.** Each key is loaded on two boards at two sites, and a board signs only while it holds a lease: two of three votes for the current term, from the two boards and an arbiter dongle, in a service machine at a third site, that holds no validator keys. Each board checks the votes itself and gets signed time from several independent sources. If a site fails, the other board takes over within a few epochs, with no human in the loop.
 
 How each mode works, what it costs and where it can fail: [docs/modes.md](docs/modes.md).
@@ -96,7 +96,7 @@ A Discovery kit costs about $90. At ~100 validators per board that is under $1 o
 - The boundary is a general-purpose security microcontroller, not a certified secure element running our code. It stops a remote attacker on the host. Against a lab working on a board in place it buys time, not certainty: see [docs/theft-and-exit.md](docs/theft-and-exit.md). Racks must be locked and alarmed. There is no remote attestation.
 - Locking a board cannot be undone.
 - If the same key also runs in some other signer, this system cannot know.
-- SOLO: a board failure means missed duties, then a move to a replacement if the board can still produce its retirement record, otherwise an exit. CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
+- SOLO: a failed board means missed duties until the key is moved to a replacement board (see [docs/key-lifecycle.md](docs/key-lifecycle.md)). CLUSTER: a site failure costs a few epochs of missed duties, and the remaining boards carry twice the keys, which may not fit in the attestation window until the site is back (the benchmark decides).
 - CLUSTER relies on the arbiter and the time sources: a compromised arbiter (a physical attack on its dongle; a service machine compromised only remotely delays votes, preliminary) together with a compromised host, or a quorum of lying time sources together with a compromised host, can produce a slashable pair. See [docs/modes.md](docs/modes.md).
 - The fee recipient is checked in builder registrations always, and in a proposed block only when the client sends proof of the body (today, Nimbus). The builder's payment inside an MEV block is not checked. From the Gloas fork (ePBS; not yet scheduled on mainnet) the board also checks the fee recipient in its own payload envelope, and the builder's fee recipient becomes checkable through the proposer preferences and the bid.
 - After a sudden power loss a board may skip up to about an hour of duties. That is a missed duty, not a slashing.
