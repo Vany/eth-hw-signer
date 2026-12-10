@@ -162,6 +162,30 @@ scripts/dev.sh cargo build -p signer-core --target thumbv8m.main-none-eabihf
 
 The maintainer approves every change to the firmware and the signing path before it lands on `main`, and `main` must pass the checks above. Every release gets a named human review before it is tagged.
 
+## Firmware for STM32U585
+
+The signer firmware target is the STM32U585CIU6 board. What is in this repository today is its first slice: an M0 benchmark of BLS signing with blst — hash-to-G2, scalar multiplication and the full sign — checked against the [Ethereum BLS test vectors](https://github.com/ethereum/bls12-381-tests), with stack and heap measurement, so the number of validators per board comes from the chip and not from a guess.
+
+- `fw-measure/` — the measurement crate (stack paint / high-water, counting allocator), one copy.
+- `bench/core` — the benchmark itself: vectors parsed into constants at build time, the three measured operations, the report.
+- `bench/an505` — the same benchmark as a QEMU smoke on a Cortex-M33 (proves function and vector match, not timing).
+- `bsp-u585/` — board support: clock tree, DWT cycle counter, RTT, USB CDC, chip identity.
+- `bench/u585` — the firmware image for the board: it runs the benchmark, prints the report over RTT and serves it over USB CDC on request.
+- `bench/day/RUNBOOK-M0.md` — the bench-day procedure (flashing over DFU or SWD, reading the report).
+
+Building for the board needs the Cortex-M33 target and the board's crystal frequency (25 MHz):
+
+```
+rustup target add thumbv8m.main-none-eabihf
+cd bench/u585 && U585_HSE_HZ=25000000 cargo build --release
+```
+
+The QEMU smoke runs anywhere the cross toolchain is (it skips loudly when it is not):
+
+```
+cd bench/an505 && ./ci.sh
+```
+
 ## License
 
 [Apache-2.0](LICENSE)
