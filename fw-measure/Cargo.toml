@@ -1,0 +1,17 @@
+[package]
+name = "fw-measure"
+description = "no_std firmware meters, one copy: stack paint/high-water, stack region, counting global allocator (heap peak) and the calibrate self-check — the vector suite and the M0 bench measure with the same code."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Own workspace: built only as a path dependency of the firmware
+# workspaces (bench/*), for cortex-m targets.
+[workspace]
+
+[dependencies]
+# critical-section-single-core: the critical-section impl embedded-alloc's
+# LlffHeap locks with (one impl crate-wide, link-time).
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+embedded-alloc = "0.6"
