@@ -1,0 +1,22 @@
+[build]
+target = "thumbv8m.main-none-eabihf"
+
+# Key as cfg(...), not the literal triple: cargo 1.97.1 stopped matching a
+# literal [target."..."] key whose triple contains dots (thumbv8m.main-...),
+# silently skipping the rustflags below — the image linked with no script
+# (gc-sections then dropped all code). cfg(...) matches on every cargo and
+# pins the single target this workspace builds. No runner is set here: the
+# image runs on the board (bench/day/RUNBOOK-M0.md), not under QEMU.
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+rustflags = ["-C", "link-arg=-Tlink.x"]
+
+# blst cross-build: blst's build.rs compiles blst/src/server.c with cc-rs.
+# For target_os = "none" it adds -ffreestanding and -D__BLST_NO_ASM__
+# (portable C, no assembly) itself; cc-rs adds
+# -mthumb -march=armv8-m.main -mfloat-abi=hard -mfpu=fpv5-sp-d16. The C side
+# needs no libc: libblst.a has no undefined symbols, and rust-lld (not gcc)
+# links, so no crt or libc is pulled in. Named here so the build does not
+# depend on cc-rs guessing the compiler.
+[env]
+CC_thumbv8m_main_none_eabihf = "arm-none-eabi-gcc"
+AR_thumbv8m_main_none_eabihf = "arm-none-eabi-ar"
