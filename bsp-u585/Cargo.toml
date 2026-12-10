@@ -1,0 +1,22 @@
+[package]
+name = "bsp-u585"
+description = "Board support for the STM32U585CIU6 board: clock tree (HSE -> PLL1 -> SYSCLK 160 MHz with VOS range 1, HSI48 + CRS for USB), the DWT cycle counter, an RTT channel, a USB CDC device, and the DBGMCU_IDCODE identity. The board only — no bench logic in it."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Own workspace: built only as a path dependency of the firmware
+# workspace (bench/u585), for cortex-m targets.
+[workspace]
+
+[dependencies]
+embassy-stm32 = { version = "0.6.0", features = ["stm32u585ci", "rt"] }
+embassy-usb = "=0.6.0"
+rtt-target = "0.6"
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+debug = true

@@ -1,0 +1,6 @@
+[build]
+# This workspace only builds for the Cortex-M33 firmware target (the host
+# workspace excludes the crate); no runner and no C toolchain env here —
+# the crate has no C dependency. No runner is set: the image runs on the
+# board (bench/day/RUNBOOK-M0.md), not under QEMU.
+target = "thumbv8m.main-none-eabihf"
