@@ -9,7 +9,7 @@ The host can be fully compromised and still not get a validator key or a slashab
 - **Drop-in.** Lighthouse, Teku, Nimbus, Prysm and Lodestar work with it as a Web3Signer-compatible remote signer, no patches (the five-client demo is still to do).
 - **The board decides.** It parses every duty, computes the signing root itself and keeps its own slashing protection in flash. It never signs a bare hash from the host.
 - **Keys leave the chip only sealed.** Once imported, a validator key leaves the board only as ciphertext, sealed under a key bound to the chip. There is no export command, and a board without power holds no validator key. Physical attacks on the chip are covered in the threat model.
-- **Two modes, open and cheap.** **SOLO** (each key on exactly one board) and **CLUSTER** (two boards at two sites plus an arbiter at a third, takeover with no human in the loop). Apache-2.0; a development kit costs about $90.
+- **Two modes, open and cheap.** **SOLO** (each key on exactly one board) and **CLUSTER** (two boards at two sites plus an arbiter at a third, takeover with no human in the loop). Apache-2.0; the board costs about $11.
 
 ```mermaid
 flowchart LR
@@ -75,7 +75,7 @@ In short (details in [docs/key-lifecycle.md](docs/key-lifecycle.md) and [docs/th
 - Debug is locked permanently (RDP2, with no regression key provisioned).
 - The STM32U585 holds PSA Certified Level 3 with ST's reference firmware (TF-M; certificate 0632793519478-10101, 2023), and ST states it is SESIP3 certified; the same family runs in Trezor's Safe 7. These certificates cover ST's firmware, not ours.
 
-A Discovery kit costs about $90. At ~100 validators per board that is under $1 of hardware per validator. The real number of validators per board comes from the benchmark.
+The board is an STM32U585 core board at about $11. At ~100 validators per board that is about 11 cents of hardware per validator. The real number of validators per board comes from the benchmark.
 
 ## Status
 
