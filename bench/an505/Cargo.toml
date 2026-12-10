@@ -1,0 +1,25 @@
+[package]
+name = "bench-an505"
+description = "M0 BLS bench QEMU smoke: m0-bench-core over the reference vectors on Cortex-M33 under QEMU mps2-an505 semihosting, no clock (function only). Exit 0 iff M0 PASS."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Own workspace: this crate only builds for thumbv8m.main-none-eabihf
+# (cortex-m-rt links a vector table and memory.x), so the host workspace
+# excludes it.
+[workspace]
+
+[dependencies]
+m0-bench-core = { path = "../core" }
+fw-measure = { path = "../../fw-measure" }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Symbols for nm/size only; debug info is not loaded into flash.
+debug = true

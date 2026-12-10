@@ -1,0 +1,16 @@
+[package]
+name = "m0-bench-core"
+description = "M0 BLS signing bench core: the ethereum/bls12-381-tests v0.1.2 vectors parsed into consts at build time (no YAML parser on the target), the three measured ops (hash_to_curve, scalar mult, full sign), the vector checks and the report lines. Timing through the Clock trait; output through core::fmt::Write."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Own workspace: built only as a path dependency of the firmware
+# workspaces (bench/an505, bench/u585), for cortex-m targets.
+[workspace]
+
+[dependencies]
+fw-measure = { path = "../../fw-measure" }
+signer-core = { path = "../../core", features = ["bls"] }
+blst = { version = "=0.3.17" }
