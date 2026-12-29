@@ -1,0 +1,115 @@
+a leanXMSS signature on the STM32U585, the host searching the randomizer
+port: /dev/cu.usbmodemboard-11   board: board-1   build: e9fed9b6dd6e   n: 64
+cycles to ms at SYSCLK hz=160000781 (from INFO)
+ERASE before the run: 5791180 cycles = 36.1946983246288 ms, 32 pages (shown apart: no page erase is in the signing time)
+INFO before:
+  next_leaf=1048576
+  append_pos=not scanned
+  scratch=0x08140000..0x08180000 pages=32..=63 slots=564 record_bytes=464
+  serial=board-1
+  usb=product:signer vid_pid=1209:0001
+  IDCODE dev=0x482 rev=0x3007
+  build=e9fed9b6dd6e
+  hash=keccak-m33/thumbv8m-asm
+  SYSCLK hz=160000781 src=PLL1 nominal=160000000 hse_ref=25000000 method=dwt-vs-hse32
+  ICACHE_CR=0x00030005 ICACHE_SR=0x00000002
+  FLASH_ACR=0x00000104
+  TEMP at=info c_x10=383
+  pins=usb_dm=PA11 usb_dp=PA12 vbus_sense=none
+  key=test key, seed compiled in
+(a) the refusals at k = 0, then the signature:
+  BEGIN with a wrong path: refused WrongPath (2)
+  FINISH without BEGIN: refused NoOpenEntry (3)
+  FINISH with another message: refused WrongMessage (4), the entry stays open
+  FINISH with c = 57804, whose digits don't sum: refused NotCodeword (6)
+  then the right one succeeded: its signature equals upstream's, verifies, a flipped bit does not
+(a), whole signature and usb include the two refused FINISHes: 1 signature
+  board begin: climb             min     2.584  median     2.584  max     2.584  ms
+  board begin: commit 1          min     3.501  median     3.501  max     3.501  ms
+  board begin: R0 (2 paths)      min     0.175  median     0.175  max     0.175  ms
+  board begin: commit 2          min     3.489  median     3.489  max     3.489  ms
+  board begin: total             min     9.749  median     9.749  max     9.749  ms
+  host search                    min     8.337  median     8.337  max     8.337  ms
+  board finish: check            min     0.098  median     0.098  max     0.098  ms
+  board finish: commit 3         min     3.505  median     3.505  max     3.505  ms
+  board finish: recheck          min     0.183  median     0.183  max     0.183  ms
+  board finish: starts           min     0.931  median     0.931  max     0.931  ms
+  board finish: steps            min    12.633  median    12.633  max    12.633  ms
+  board finish: self-check       min     7.472  median     7.472  max     7.472  ms
+  board finish: total            min    24.822  median    24.822  max    24.822  ms
+  usb = wall - board - search    min     3.862  median     3.862  max     3.862  ms
+  whole signature (wall)         min    46.770  median    46.770  max    46.770  ms
+  host search keccak-f (computed, not counted)  min 57856  median 57856  max 57856
+(c): 64 signatures in a row, k = 1 .. 64
+(c): 64 signatures
+  board begin: climb             min     2.584  median     2.584  max     2.587  ms
+  board begin: commit 1          min     3.486  median     3.501  max     3.524  ms
+  board begin: R0 (2 paths)      min     0.175  median     0.175  max     0.175  ms
+  board begin: commit 2          min     3.482  median     3.499  max     3.519  ms
+  board begin: total             min     9.735  median     9.762  max     9.800  ms
+  host search                    min     0.088  median     4.153  max    32.708  ms
+  board finish: check            min     0.098  median     0.098  max     0.098  ms
+  board finish: commit 3         min     3.482  median     3.502  max     3.522  ms
+  board finish: recheck          min     0.183  median     0.183  max     0.184  ms
+  board finish: starts           min     0.931  median     0.931  max     0.932  ms
+  board finish: steps            min    12.631  median    12.634  max    12.636  ms
+  board finish: self-check       min     7.468  median     7.471  max     7.474  ms
+  board finish: total            min    24.799  median    24.819  max    24.838  ms
+  usb = wall - board - search    min     3.245  median     3.399  max     3.566  ms
+  whole signature (wall)         min    38.140  median    42.110  max    70.557  ms
+  host search keccak-f (computed, not counted)  min 640  median 55552  max 437632
+(d): 3 times RESET, then the first signature with nothing before it
+(d): 3 signatures
+  board begin: climb             min     2.585  median     2.585  max     2.585  ms
+  board begin: commit 1          min     4.532  median     4.537  max     4.545  ms
+  board begin: R0 (2 paths)      min     0.175  median     0.175  max     0.175  ms
+  board begin: commit 2          min     3.489  median     3.497  max     3.504  ms
+  board begin: total             min    10.786  median    10.796  max    10.802  ms
+  host search                    min    17.042  median    17.473  max    17.478  ms
+  board finish: check            min     0.098  median     0.098  max     0.098  ms
+  board finish: commit 3         min     3.487  median     3.502  max     3.509  ms
+  board finish: recheck          min     0.183  median     0.183  max     0.183  ms
+  board finish: starts           min     0.931  median     0.931  max     0.931  ms
+  board finish: steps            min    12.633  median    12.633  max    12.634  ms
+  board finish: self-check       min     7.472  median     7.473  max     7.473  ms
+  board finish: total            min    24.806  median    24.821  max    24.828  ms
+  usb = wall - board - search    min     3.481  median     3.501  max     3.644  ms
+  whole signature (wall)         min    56.277  median    56.577  max    56.601  ms
+  host search keccak-f (computed, not counted)  min 57856  median 57856  max 57856
+keccak-f per signature on the board (computed, not counted): begin 34 = climb 32 + R0 2; finish 268 = digest 1 + second digest and P 2 + starts 12 + steps 160 + self-check 80 + 13; 302 in all. The host search's calls stand under each table.
+every commit ends by emptying the instruction cache (its read-back needs that), so the phase after a commit includes filling it again: a phase's time over its keccak-f count is above the cost of one keccak-f
+burnt leaves (no counter below 2^21) in (c): 0 of 64 tried
+clock check over (c): the board's ms (BEGIN to BEGIN) / the host's ms = 0.9999, over 4438 ms
+phase (c), first BEGIN to last BEGIN: 4438 ms on the host's clock (with the host's own reference signing and checks between signatures)
+signatures in 12 s (one Ethereum slot) from the mean whole signature: 272.0; within 3 s (3 s: assumed deadline): 68.0
+  (one board, one after another, no rate cap)
+first after restart 1: the board's work in BEGIN + FINISH 35.6 ms (commit #1 includes the search for the append position); from board clock start, after the boot gate, to BEGIN 1198 ms (USB start and the host's fixed 600 ms wait after opening the port); wall from RESET to a verified signature: 1310 ms (includes the host finding the USB device and that wait)
+first after restart 2: the board's work in BEGIN + FINISH 35.6 ms (commit #1 includes the search for the append position); from board clock start, after the boot gate, to BEGIN 1193 ms (USB start and the host's fixed 600 ms wait after opening the port); wall from RESET to a verified signature: 1306 ms (includes the host finding the USB device and that wait)
+first after restart 3: the board's work in BEGIN + FINISH 35.6 ms (commit #1 includes the search for the append position); from board clock start, after the boot gate, to BEGIN 1203 ms (USB start and the host's fixed 600 ms wait after opening the port); wall from RESET to a verified signature: 1316 ms (includes the host finding the USB device and that wait)
+INFO after:
+  next_leaf=1048577
+  append_pos=204
+  scratch=0x08140000..0x08180000 pages=32..=63 slots=564 record_bytes=464
+  serial=board-1
+  usb=product:signer vid_pid=1209:0001
+  IDCODE dev=0x482 rev=0x3007
+  build=e9fed9b6dd6e
+  hash=keccak-m33/thumbv8m-asm
+  SYSCLK hz=159998633 src=PLL1 nominal=160000000 hse_ref=25000000 method=dwt-vs-hse32
+  ICACHE_CR=0x00030005 ICACHE_SR=0x00000004
+  FLASH_ACR=0x00000104
+  TEMP at=info c_x10=383
+  pins=usb_dm=PA11 usb_dp=PA12 vbus_sense=none
+  key=test key, seed compiled in
+Not in these numbers:
+  seed compiled in and unsealed (no SAES)
+  no hardware counter step
+  no scan of the records at boot
+  leaf counter in RAM
+  no fault counter
+  no page erase or compaction in the signing time (ERASE is shown apart)
+  no rules on what may be signed
+  no rate cap, no message parsing
+  no defences against glitching
+  no tree lookup on the host
+  TrustZone off

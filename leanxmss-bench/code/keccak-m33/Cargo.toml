@@ -1,0 +1,15 @@
+[package]
+name = "keccak-m33"
+description = "Keccak-f[1600] for the Cortex-M33 (Thumb-2 assembly, bit-interleaved) with a portable path, and the hashes the signer needs over it: Keccak-256, the tweakable hash, SHAKE256."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace, no dependency: built for the host (portable path, tests) and for thumbv8m.main (assembly).
+[workspace]
+exclude = ["qemu"]
+
+[dev-dependencies]
+# The reference the tests compare with. leanVM @ 10faa2fc, MIT OR Apache-2.0.
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }

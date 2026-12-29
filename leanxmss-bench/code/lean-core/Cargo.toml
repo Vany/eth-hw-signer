@@ -1,0 +1,21 @@
+[package]
+name = "lean-core"
+description = "The board side of a leanXMSS signature with the randomizer search on the host, and its wire format."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: built for the host and, through lean-u585, for thumbv8m.
+[workspace]
+
+[dependencies]
+# Every hash the board computes (src/xmss.rs).
+keccak-m33 = { path = "../keccak-m33" }
+# leanVM @ 10faa2fc, MIT OR Apache-2.0, no_std without the default features. For what it gives without hashing:
+# addresses, the digest's input, digits, the parameters.
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }
+
+[dev-dependencies]
+# Upstream's hash: the tests' reference and their host-side search.
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }

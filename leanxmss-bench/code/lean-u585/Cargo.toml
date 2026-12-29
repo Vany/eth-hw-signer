@@ -1,0 +1,28 @@
+[package]
+name = "lean-u585"
+description = "The STM32U585CIU6 firmware, thin over lean-core: BEGIN / FINISH over USB CDC make leanXMSS signatures, their records go to the bank-2 scratch pages."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: this crate only builds for thumbv8m.main-none-eabihf
+# (cortex-m-rt links a vector table and memory.x).
+[workspace]
+
+[dependencies]
+# Same embassy pins as bsp-u585.
+lean-core = { path = "../lean-core" }
+bsp-u585 = { path = "../bsp-u585" }
+embassy-stm32 = { version = "=0.6.0", features = ["stm32u585ci", "rt", "time-driver-any", "unstable-pac"] }
+embassy-usb = "=0.6.0"
+embassy-executor = { version = "=0.7.0", features = ["arch-cortex-m", "executor-thread"] }
+embassy-time = { version = "=0.5.2", features = ["generic-queue-64"] }
+cortex-m = { version = "=0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.7"
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Symbols for nm/size only; debug info is not loaded into flash.
+debug = true

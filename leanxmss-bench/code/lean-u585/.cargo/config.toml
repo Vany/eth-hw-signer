@@ -1,0 +1,11 @@
+[build]
+target = "thumbv8m.main-none-eabihf"
+
+# Key as cfg(...), not the literal triple: cargo 1.97.1 stopped matching a
+# literal [target."..."] key whose triple contains dots (thumbv8m.main-...),
+# silently skipping the rustflags below — the image linked with no script
+# (gc-sections then dropped all code). cfg(...) matches on every cargo and
+# pins the single target this workspace builds. No runner is set here: the
+# image runs on the board, not under QEMU.
+[target.'cfg(all(target_arch = "arm", target_os = "none"))']
+rustflags = ["-C", "link-arg=-Tlink.x"]

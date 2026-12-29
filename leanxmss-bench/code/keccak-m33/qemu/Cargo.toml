@@ -1,0 +1,29 @@
+[package]
+name = "keccak-m33-qemu"
+description = "The assembly of keccak-m33, and the signer's hashes over it, run on a Cortex-M33 under QEMU (mps2-an505, semihosting exit) against known answers, the portable path and upstream's leaves. `./run.sh` runs it and its control."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: only builds for thumbv8m.main-none-eabihf.
+[workspace]
+
+[features]
+# The control: one bit of one expected value is wrong, and the run must fail.
+wrong-bit = []
+
+[dependencies]
+keccak-m33 = { path = ".." }
+lean-core = { path = "../../lean-core" }
+# As lean-core's: what a leaf's computation takes from upstream without hashing.
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }
+cortex-m = { version = "=0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.7"
+cortex-m-semihosting = "=0.5.0"
+
+# The firmware's profile: the code under test is built the same way.
+[profile.release]
+lto = true
+codegen-units = 1
+debug = true

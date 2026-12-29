@@ -1,0 +1,15 @@
+[package]
+name = "lean-host"
+description = "The host side of a leanXMSS signature on the board: randomizer search, checks, transcript."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+lean-core = { path = "../lean-core" }
+# Same pin as lean-core; with std here: `sign`, `verify` and the tree cache are the reference the board is compared with.
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7" }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7" }

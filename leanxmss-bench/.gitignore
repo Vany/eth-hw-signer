@@ -1,0 +1,4 @@
+target/
+.DS_Store
+# an untracked file under code/ would mark the next image "-dirty"
+*.bin

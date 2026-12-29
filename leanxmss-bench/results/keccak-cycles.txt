@@ -1,0 +1,17 @@
+One call of Keccak-f[1600] from keccak-m33's assembly, on the STM32U585 at 160 MHz, code in flash.
+Excerpt of a separate benchmark program's output. kf: the median of 5 batches of 100 calls. trial: one trial of the randomizer search done on the board, the median of 20 batches of 64 trials.
+arm: one setting of the instruction cache (icache) and the flash prefetch (prften). us: microseconds.
+board: board-1
+SYSCLK hz=160000781 src=PLL1 nominal=160000000 method=dwt-vs-hse32 hse_ref=25000000 (U585_HSE_HZ build constant) ratio=204801
+kf arm icache=off prften=0 acr=0x00000004 icache_cr=0x00000004 icache_sr=0x00000002 calls=100 med5_cycles_per_call=17991 us_per_call=112.44
+kf arm icache=2way prften=0 acr=0x00000004 icache_cr=0x00030005 icache_sr=0x00000002 calls=100 med5_cycles_per_call=11242 us_per_call=70.26
+kf arm icache=1way prften=0 acr=0x00000004 icache_cr=0x00030001 icache_sr=0x00000002 calls=100 med5_cycles_per_call=11242 us_per_call=70.26
+kf arm icache=off prften=1 acr=0x00000104 icache_cr=0x00030000 icache_sr=0x00000002 calls=100 med5_cycles_per_call=12010 us_per_call=75.06
+kf arm icache=2way prften=1 acr=0x00000104 icache_cr=0x00030005 icache_sr=0x00000002 calls=100 med5_cycles_per_call=11242 us_per_call=70.26
+kf arm icache=1way prften=1 acr=0x00000104 icache_cr=0x00030001 icache_sr=0x00000002 calls=100 med5_cycles_per_call=11242 us_per_call=70.26
+trial arm icache=off prften=0 acr=0x00000004 icache_cr=0x00000004 batches=20 med5_cycles_per_batch64=1443004 cycles_per_trial=22546 us_per_trial=140.91
+trial arm icache=2way prften=0 acr=0x00000004 icache_cr=0x00030005 batches=20 med5_cycles_per_batch64=898435 cycles_per_trial=14038 us_per_trial=87.73
+trial arm icache=1way prften=0 acr=0x00000004 icache_cr=0x00030001 batches=20 med5_cycles_per_batch64=912682 cycles_per_trial=14260 us_per_trial=89.12
+trial arm icache=off prften=1 acr=0x00000104 icache_cr=0x00030000 batches=20 med5_cycles_per_batch64=985026 cycles_per_trial=15391 us_per_trial=96.19
+trial arm icache=2way prften=1 acr=0x00000104 icache_cr=0x00030005 batches=20 med5_cycles_per_batch64=897917 cycles_per_trial=14029 us_per_trial=87.68
+trial arm icache=1way prften=1 acr=0x00000104 icache_cr=0x00030001 batches=20 med5_cycles_per_batch64=901878 cycles_per_trial=14091 us_per_trial=88.06

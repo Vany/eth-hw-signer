@@ -1,0 +1,10 @@
+[package]
+name = "checker"
+description = "Checks a transcript of board signatures against upstream leanXMSS only."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+[workspace]
+[dependencies]
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7" }
