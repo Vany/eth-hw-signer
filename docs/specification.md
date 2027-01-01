@@ -13,7 +13,7 @@
 | **[board]** | ran on the real board, in the [measuring firmware](../leanxmss-bench/) |
 | **[board, test]** | written in the test firmware and done on one real board on 1 January 2027, with test keys: the [first run](../solo-fw/FIRST-RUN.md), and after it signing for a patched Teku on a local network (7.6) |
 | **[model]** | written in the test firmware and tested on a software model of the board. Source: [`solo-fw/`](../solo-fw/) |
-| **[search]** | no code. A program went through every order of events in a small model of the procedure, with a few epochs, slots and leaves, and looked for a leaf used twice or a slashable pair. It found none with the rules as written here, and did find one when one of the main rules was taken out. These models aren't published yet |
+| **[search]** | no code. A program went through every order of events in a small model of the procedure, with a few epochs, slots and leaves, and looked for a leaf used twice or a slashable pair; for the log in flash (4.2, 6.5, 6.6), for older marks accepted, a sound board stopped, or a board with no way out. It found none with the rules as written here, except where the text says so, and did find one when one of the main rules was taken out. These models aren't published yet |
 | **[paper]** | designed, not written |
 
 Where a part has no mark, it is [paper]. **Under review** means that the text may still change there; section 13 lists those points.
@@ -26,7 +26,7 @@ Where a part has no mark, it is [paper]. **Under review** means that the text ma
 | VRF reveal, state root of a block | 8 | [board, test]. On the local network the executable specs computed the same state roots for the blocks of the two runs where we checked |
 | Leaves by epoch | 6.1 | [search]. The test firmware counts leaves up instead |
 | Record and order of writing | 6.2, 6.3 | the order of the two commits, and the loss of the newest record [search]; the manifest and the rules for damage are [model] in an older form with one more commit |
-| Flash log, rollback counter | 6.5, 6.6 | [board, test] for signing, a restart by software, a lost counter after unplugging without a cell, and the wipe after it; a power cut during a write and a full log [model] |
+| Flash log, rollback counter | 6.5, 6.6 | [board, test] for signing, a restart by software, a lost counter after unplugging without a cell, and the wipe after it; a power cut during a write and a full log [model]; the two sets of registers, the start without them and the reset of the backup area [search] |
 | Rate cap | 6.4 | [model] |
 | Proof of possession | 5.3 | the signature [model]; its place in the ceremony [paper] |
 | Oracle, vault, the limit | 9 | the limit and the loss of keys [search]; the encrypted sessions [paper] |
@@ -170,7 +170,7 @@ The counter resets to 0 when USB power and the cell are both gone. A board can't
 
 **The board can't warn you.** On this board the chip sees the supply behind a diode, not the cell. So measure once a year. By our estimate, not tested, a fresh cell outlasts the board's two years of service (6.5); replace it early if it measures below 2.7 V.
 
-**A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`), keep a checksum of those registers, and reset that whole area where its content is in doubt. **Never on a board that came up sound:** its counter has just been proved right. On a frozen board whose registers are lost or don't match, or whose counter is neither the value in its newest record nor one below it, the reset comes first in the wipe the admin has ordered. This order has been through no model yet, and a supply that sags while a new board is being locked (4.3) isn't covered. The checksum isn't worked out: a power cut between a register and its checksum must not stop a sound board. The test firmware does none of this yet.
+**A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`) and keep those registers in two sets, each with its own checksum, both written at every change (6.5). It resets the whole area only when the admin has ordered a wipe of a frozen board, and neither set can be believed or the counter is more than 2^25 above anything in the records (by our count more than a board reaches in its life); and always when a board with nobody to ask is set up (6.6). **Never on a board that came up sound:** a power cut right after the reset would stop it. And not merely because the counter is above the record: old flash put back looks the same [search]. The test firmware does none of this yet.
 
 ### 4.3 Locking
 
@@ -183,7 +183,9 @@ A board that will hold a mainnet key gets its keys only after it is locked. The 
 6. fit the cell;
 7. hold the ceremony, which includes a test without power (5.2).
 
-Steps 1 and 2 matter because raising the level erases nothing: old records or an old count would stop the locked board for good. Everything up to step 4 is rehearsed on a board that stays unlocked.
+Steps 1 and 2 matter because raising the level erases nothing: old records or an old count would stop the locked board until an extra wipe or reset. Everything up to step 4 is rehearsed on a board that stays unlocked.
+
+**If the supply sags during the locking, or the first ceremony is cut short,** the board isn't lost: with neither readable settings nor the record of a wipe it can be set up, and the ceremony begins by resetting the backup area and erasing the whole log. If its settings were already readable, the admin wipes it first [search].
 
 **Unlocked boards are for test networks.** The firmware records the level at which it was set up. A board running at another level than its record says freezes. An unlocked board refuses keys whose network is mainnet, and so does the offline tool.
 
@@ -236,7 +238,7 @@ The board is plugged straight into the offline machine. We take that cable as sa
 8. **A test without power.** The board must come back sound. This shows that the cell holds the counter, but only if the test lasts longer than a board keeps its counter without a cell. We haven't measured that time: our one board had lost it after 15 minutes, and a minute is too short to tell. Until it is measured, take at least 15 minutes.
 9. **Out of the machine** go the package and one link key for the vault, the other link key for the oracle, and the public trees for the host. Then the tool deletes its copies of those secrets. That is a claim about our tool; no board can check it.
 
-**If the ceremony is cut short:** before step 5, start again. After it, wipe the board first.
+**If the ceremony is cut short:** before step 5, start again. After it, or if the board comes up frozen, wipe it first.
 
 **Keys are made on the offline machine.** On the chip itself it would take far too long. We haven't measured how long our tool needs for a full-size key.
 
@@ -297,7 +299,7 @@ A key made by pqkeygen comes as an ERC-8519 keystore with its EIP-8559 record of
 
 **The manifest.** Every write is one or more records and then a manifest that lists the address and number of every current record. A record counts only if the newest verified manifest names its address. Nothing found by scanning is ever used to sign.
 
-**Damage is never read as "empty".** An unreadable word in one key's record stops that key until a new ceremony. One in the settings or in the manifest freezes the board. Anything written after the newest manifest is an unfinished write and is skipped.
+**Damage is never read as "empty",** except when the registers are lost and there is nobody to ask (6.6, start, step 1). An unreadable word in one key's record stops that key until a new ceremony. One in the settings or in the manifest freezes the board. Anything written after the newest manifest is an unfinished write and is skipped.
 
 ### 6.3 Order of writing
 
@@ -329,7 +331,9 @@ Each key may use **3 leaves per epoch, with a burst of 35.** The allowance refil
 
 A fifth, `SESS`, counts the sessions of section 9.
 
-- **When a segment is full,** the current records are copied to the next one and read back, a new manifest is committed, and only then is the old segment erased. We estimate 0.3 s.
+**The registers stand in two sets,** each with a checksum and a number. Every change goes into one set, is read back, then into the other, before the next step begins. A start takes the set that verifies, the one with the higher number if both do, and makes them equal first. If neither verifies, or both are all zero, the registers are lost, and `LAST` counts as 0. With one set a power cut can stop a sound board; with two written in turn a sagging supply can take the board back one step [search]. The test firmware has one set without a checksum.
+
+- **When a segment is full,** the current records are copied to the next one and read back, a new manifest is committed, and only then is the old segment erased. We estimate 0.3 s. If cuts fill the next segment before that, it is erased and used again; the copy never moves on to another one. It opens a new segment only when every segment but the current one is erased or has its erase begun, and another erased one is left for a wipe [search].
 - **Waiting after cut writes.** A start that finds `n` cut writes accepts no new write for `2^n` seconds, at most 600. Ten minutes of uptime clear the count. An honest site waits 2 s after a cut that hit a write. Without this rule a host that cuts the power every second would wear the flash out in about a year.
 - **Erases that could repeat** wait for ten minutes of uptime and a pause in requests, at most one per segment and start.
 
@@ -341,23 +345,29 @@ A fifth, `SESS`, counts the sessions of section 9.
 
 `live` is the value of the hardware counter. Every commit's records carry `A_rec = live + 1`. After the record and its manifest are written and read back, and `LAST` names the manifest, the counter goes up by one. Only then does anything leave the board or touch `S`. The offset `O` is 2, so a working board's counter never equals a reset one.
 
-**At every start, and before every commit, in this order.** `R` is the record of the newest manifest: the one `LAST` names, or the newest complete one a scan finds if `LAST` is 0.
-1. Nothing written: if `live ≤ 2`, a fresh board, which waits for its ceremony. Otherwise freeze.
-2. `R` is the record of a wipe and `live ≤ A_rec`: finish the wipe, then wait for a ceremony. If `LAST` is 0, do this only when no settings record can be read; otherwise freeze, and the admin orders the wipe again.
-3. `LAST` is 0, or `LAST` names something unreadable, or `live < 2`: freeze.
+**At every start, and before every commit, in this order.** `R` is the record of the manifest `LAST` names.
+1. `LAST` is 0: write and erase nothing in the flash, because what a scan finds now may be half written and read well only this once. If a settings record or the complete record of a wipe can be read, freeze; the admin orders a wipe, also of a board that was already wiped. If neither can, there is nobody to ask: the board waits for a ceremony like a fresh one, whatever its counter says [search].
+2. `R` is the record of a wipe and `live ≤ A_rec`: finish the wipe, then wait for a ceremony.
+3. `LAST` names something unreadable, or `live < 2`: freeze.
 4. Compare `R`'s `A_rec`. `A_rec = live`: go on. `A_rec = live + 1`: the power went between the record and the counter; raise the counter and go on. `A_rec < live`: older flash was put back; freeze. `A_rec > live + 1`: the counter was lost; freeze.
 5. Every address in the manifest must hold the record it names, and the lock level must be the recorded one. Otherwise freeze the board. A damaged record of one key stops only that key (6.2).
 6. Accept.
 
-**A frozen board signs nothing and commits nothing.** The way out is a **wipe**, ordered with the admin key at the offline machine, over a random number the board has just given out:
-1. choose a counter value above everything the store shows, including what its unreadable words may hide (after a loss of the registers the reset of 4.2 comes before this);
-2. write one record with the next admin key and that value into the spare segment; read it back, and set `LAST`. If the board was sound and a key's record readable, it also holds the highest epoch that key has touched. After a loss of the registers such epochs aren't used;
+**A frozen board signs nothing and commits nothing.** The way out is a **wipe**, ordered with the admin key at the offline machine, over a random number the board has just given out. The order is checked with the admin key in the newest readable settings, or, if there are none, with the one named in the newest complete record of a wipe:
+1. choose a counter value above everything the store shows, including what its unreadable words may hide (if 4.2 asks for a reset, it comes before this);
+2. write one record with the next admin key and that value into a free segment and read it back (which one, below); then set `LAST`. If the board was sound and a key's record readable, it also holds the highest epoch that key has touched. After a loss of the registers such epochs aren't used;
 3. raise the counter to that value;
 4. erase everything else, the sealed secrets included.
 
+**Which segment:** if the registers could be believed when the order came, one that an earlier erase or wipe had begun, before any other, except the one `LAST` names and, while `LAST` names a record, the one that holds the record that checked the order. Otherwise an erased one. If none was known to be erased then, one that holds neither what `LAST` named when the order came, nor the newest manifest, nor the record that checked the order; and of those, one without readable settings or record of a wipe, if there is one [search].
+
 A wipe that is cut after step 2 continues at the next start. The next ceremony gives the board new secrets, so nothing sealed or addressed to its former self works any more.
 
-**If a wipe can't be verified,** because the board's own settings are unreadable, a locked board is scrap.
+**The ceremony on a board with nobody to ask** scans once more, and stops if it now finds settings or the record of a wipe. Then it resets the backup area and erases all four segments, also those that read blank, before it writes.
+
+**If a wipe can't be verified,** a locked board is scrap. That now means only: `LAST` still names a record, and the flash is so damaged that neither settings nor the record of a wipe can be read.
+
+**Two limits we accept.** A board that has lost its registers and also has damaged settings takes a ceremony from anybody, a hostile host too. It can also get there with sound flash, if cuts have left several segments half erased and the registers are lost a second time during the wipe [search]. It holds no key then and gets none of the operator's. What is lost is a board that needed a new ceremony anyway. And older flash that happens to match both the counter and `LAST` is accepted, also an old record of a wipe with its epochs [search]. We know no way to put flash back into a locked board.
 
 ---
 
@@ -718,7 +728,7 @@ Not part of SOLO, and we promise no date. Several boards on different hosts will
 
 **Not settled either:** the admin key's signature scheme (we propose ML-DSA-65) and who keeps the release keys.
 
-**What the small models don't cover:** the encrypted sessions, the alarms, the layout of the record in flash, more than two oracle machines, a fork that changes the epoch, clocks beyond the bounds named here, and everything about the signer in software but its wait after a start. They show that the rules fit together within small bounds, not that an implementation is right.
+**What the small models don't cover:** the encrypted sessions and their counter, the waits after cut writes, the sealing generation, the check of every address in the manifest, damaged flash, a sagging supply together with old flash put back, random values in the backup area's own settings, the alarms, the layout of the record in flash, more than two oracle machines, a fork that changes the epoch, clocks beyond the bounds named here, and everything about the signer in software but its wait after a start. They show that the rules fit together within small bounds, not that an implementation is right.
 
 **Before we recommend mainnet:** three months of continuous duties on a test network, a peer audit of the code that decides what may be signed, and an outside cryptographer's review of the host search (7.3).
 
