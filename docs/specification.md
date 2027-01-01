@@ -9,18 +9,19 @@
 | Mark | Meaning |
 |---|---|
 | **[board]** | ran on the real board, in the [measuring firmware](../leanxmss-bench/) |
-| **[model]** | written in our test firmware and tested on a software model of the board; not yet run on a real one. Source: [`solo-fw/`](../solo-fw/) |
+| **[model]** | written in our test firmware and tested on a software model of the board. Source: [`solo-fw/`](../solo-fw/) |
+| **[board, once]** | as [model], and the same firmware also did it on one real board on 1 January 2027, with a test key and no loss of power: the [first run](../solo-fw/FIRST-RUN.md). Used only in the table below; further down such parts still say [model] |
 | **[paper]** | designed, not written |
 
 Parts of the design are still being decided. The text describes the version we hold today and says **under review** where it may change; section 13 lists those points.
 
 | Part | Section | Status |
 |---|---|---|
-| leanXMSS signature with the search on the host | 7.3 | [board] with a test key; [model] with the record and the rules |
-| Message parsing, duty rules, ceiling | 7.1 | [model] |
-| Leaf record, rollback counter, rate cap | 6 | [model] |
-| VRF reveal, state root of a block | 8 | [model] |
-| Payload envelope of a self-built block | 7.1 | [model] |
+| leanXMSS signature with the search on the host | 7.3 | [board] with a test key; [board, once] with the record and the rules |
+| Message parsing, duty rules, ceiling | 7.1 | [board, once]; the full set of cases [model] |
+| Leaf record, rollback counter, rate cap | 6 | [board, once] for signing and a restart by software; power cuts, a full log and the cap itself [model] |
+| VRF reveal, state root of a block | 8 | [board, once], for a made-up block; there the state root was not checked separately |
+| Payload envelope of a self-built block | 7.1 | [board, once], for the same block |
 | Proof of possession | 5.4 | [model], without the offline tool's checks |
 | Sleeping copy, Recover, raise, release | 10 | [model], with unsigned commands |
 | Admin orders: one-time numbers, signing times, fork schedule, ceilings, wipe | 5.1, 6.6, 7.1 | [model] |

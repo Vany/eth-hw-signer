@@ -1,6 +1,6 @@
 # Trying the test firmware on a board
 
-**Test keys only, and nobody has done this yet.** No step below has run on a real board. Each answer is what the code should say, not what we saw. If yours differs, please open an issue with both.
+**Test keys only.** On 1 January 2027 we ran steps 2 to 11 once on a real board, and every answer was as written here ([the first run](FIRST-RUN.md)). From step 12 on, each answer is what the code should say, not what we saw. If yours differs, please open an issue with both.
 
 You need a WeAct STM32U585CIU6 core board with a 25 MHz crystal, `rustup`, `arm-none-eabi-objcopy`, `dfu-util`, and macOS or Linux. Two boards for the sleeping copy. The boards carry no coin cell in these steps.
 
@@ -40,7 +40,7 @@ Below, `P` is the board's port: `/dev/cu.usbmodem…` on macOS, `/dev/ttyACM…`
 7. `solo-host --port "$P" attest --key 0 --dir "$D" --source 1 --target 2`: `signed leaf 1048576: the signature verifies under the key's public key`.
 8. The same `attest` again: the same leaf and the same `signature`. `status` shows `next_leaf 1048577`: no second leaf was spent.
 9. `solo-host --port "$P" block --key 0 --dir "$D" --slot 32`: `signed leaf 1048577`, `the reveal verifies under the key's VRF root`. The block is made up, and a network would refuse it. Then its payload envelope: `solo-host --port "$P" envelope --key 0 --dir "$D"`: `signed leaf 1048578`.
-10. `solo-host --port "$P" cheat --key 0 --dir "$D"`: 18 lines, each ending in `held`, then `held 18, broken 0, unclear 0`. Each line is one attempt to get a forbidden signature. It resets the board once and waits for the port. To sign an envelope after it, sign a later block first.
+10. `solo-host --port "$P" cheat --key 0 --dir "$D"`: 18 lines, each ending in `held`, then `held 18, broken 0, unclear 0`. 13 of them are attempts to get a forbidden signature; the other five are proper requests, which the board must sign. It resets the board once and waits for the port. To sign an envelope after it, sign a later block first.
 11. `solo-host --port "$P" reset`: `the board reset; the port came back`. Then `status --key 0`: `next_leaf` and the marks as before.
 12. Unplug the board for at least 5 minutes, because its capacitors hold the counter for a while. Plug it in, `info`: `board_state=frozen freeze=CounterLost`. That is right: without a coin cell the counter is back at 0 under records, and the board can't tell that from someone putting back old flash. If it still says `ready`, leave it unplugged for longer.
 13. The way out: `wipe`, then `provision` (step 4). `import` of the old key is refused with `ActRefused`, because the board remembers that it held this key. Make another: `keygen --name t2` into a new directory `D2`, and import that.

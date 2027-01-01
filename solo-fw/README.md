@@ -3,7 +3,7 @@
 The firmware of our leanXMSS signer for the STM32U585, as far as it is written, with its host program and tests. [`docs/specification.md`](../docs/specification.md) says what it is meant to become. A `§` with a number in the code is a section of that page.
 
 > **Test keys only. Never load a real validator key.**
-> - **It has never run on a real board.** So far it ran in tests on a computer, on a software model of the board's flash, counter and registers.
+> - **It has run on a real board once,** on 1 January 2027, and never through a loss of power there: [`FIRST-RUN.md`](FIRST-RUN.md). All its other tests ran on a computer, on a software model of the board's flash, counter and registers.
 > - **It doesn't protect the key.** The seed is stored with a stand-in for sealing that anyone who reads the flash can undo.
 > - **Everyone is the admin.** It checks no signature on admin commands: any program that can open the USB port can import, wipe or recover keys.
 > - It never locks the chip.
@@ -48,7 +48,7 @@ Don't run it as root: one test checks that an unreadable directory is refused, a
 
 ## Build, flash and try it
 
-[`RUN.md`](RUN.md) goes step by step. Each answer in it comes from the code; none has been seen on a board.
+[`RUN.md`](RUN.md) goes step by step. We have seen the answers of steps 2 to 11 on a board, once; the later ones come from the code.
 
 ## Licence
 

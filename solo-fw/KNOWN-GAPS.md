@@ -22,7 +22,7 @@ The offline tool of §5.3 and §10.4 isn't written either. `solo-host` plays its
 
 ## What nobody has seen yet
 
-- **No step has run on a real board.** Untested there: the counter and its registers over a power cut, with and without a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; every timing.
+- **Only steps 2 to 11 of [RUN.md](RUN.md) have run on a real board,** once ([the first run](FIRST-RUN.md)). Untested there: the counter and its registers over a power cut, with and without a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; every timing.
 - **The coin cell.** Whether the counter outlives an unplugged cable on a cell is read in the manual, not tried.
 
 ## Known faults
