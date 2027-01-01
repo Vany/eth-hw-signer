@@ -10,4 +10,4 @@ Most useful are:
 - a way for the host to read a secret or lower the board's record;
 - a mistake in the argument that the host may do the search (specification, section 7.3).
 
-Known gaps are in the test firmware's [KNOWN-GAPS.md](solo-fw/KNOWN-GAPS.md) and in the specification: section 7.4 (faults), section 9 (the boot log) and section 13 (open points). `solo-fw` checks no admin signature and doesn't protect the key, as its README says. `leanxmss-bench` has a public test key and no protection against reusing a leaf, by design.
+Known gaps are in the test firmware's [KNOWN-GAPS.md](solo-fw/KNOWN-GAPS.md) and in the specification: section 2 (what we don't cover), section 7.4 (faults) and section 13 (open points). The test firmware follows an older design than the specification, so please say which of the two you mean. `solo-fw` checks no admin signature and doesn't protect the key, as its README says. `leanxmss-bench` has a public test key and no protection against reusing a leaf, by design.

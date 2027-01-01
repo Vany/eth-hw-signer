@@ -1,6 +1,23 @@
 # Known gaps
 
-What this test firmware lacks, and what we know is wrong with it. We publish it with these open; none is fixed here. A `§` is a section of the [specification](../docs/specification.md).
+What this test firmware lacks, and what we know is wrong with it. We publish it with these open; none is fixed here. This firmware follows our older design: a `§` is a section of the [specification as of 1 January 2027](https://github.com/Vany/eth-hw-signer/blob/033faa5410e82bb1f12a6ba21d90cbce14ad309b/docs/specification.md).
+
+## Where it differs from today's specification
+
+The [specification](../docs/specification.md) describes a new design since then. This firmware has none of it:
+
+| Today's specification | This firmware |
+|---|---|
+| leaves follow the epoch, 16 for each; keys of 2^32 leaves (6.1) | counts leaves up inside a range; keys from 2^21 leaves |
+| an oracle names the epoch, and the board stops a set time after its last word (9) | a fixed ceiling, which a command raises |
+| keys come from a vault at each start, encrypted, and are gone without power (9.2) | keys stay in the flash |
+| a lost board is replaced by setting up another one from the operator's safe (10) | a sleeping copy on a second board is woken |
+| settings are fixed at a ceremony on an offline machine (5.2) | separate commands over USB, from anyone |
+| two message formats built in, no fork date (7.1) | a fork schedule on the board |
+| two commits per signature; after a restart an open leaf is burnt (6.3) | three commits; after a restart it goes on with the same leaf and message |
+| a payload-timeliness vote is judged by its epoch, and no vote is signed twice after a restart (7.1, 7.5) | by its slot; the same vote is signed again at a new leaf |
+| frames with a checksum and the request's number in each reply (7.6) | neither |
+| the same signer as a program, on a computer without a board (10.4) | only a model of the board in memory, for the tests |
 
 ## What it lacks
 
@@ -22,7 +39,7 @@ The offline tool of §5.3 and §10.4 isn't written either. `solo-host` plays its
 
 ## What nobody has seen yet
 
-- **Only steps 2 to 11 of [RUN.md](RUN.md) have run on a real board,** once ([the first run](FIRST-RUN.md)). Untested there: the counter and its registers over a power cut, with and without a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; every timing.
+- **The steps of [RUN.md](RUN.md) after step 14 haven't run on a real board.** Steps 2 to 14 have, and after them a local network with a patched Teku. Without a coin cell and unplugged for 15 minutes, the board lost its counter and froze, as it should. Untested there: a power cut in the middle of a write; the counter on a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; timing in any careful way.
 - **The coin cell.** Whether the counter outlives an unplugged cable on a cell is read in the manual, not tried.
 
 ## Known faults
@@ -39,7 +56,7 @@ A wrong message in RAM isn't caught either: the last check takes message and lea
 
 **The random-number generator isn't set up as ST had it certified.** The driver we use sets one of its registers differently, leaves another at its reset value, and sets one more bit in a third. Nobody has measured that combination. Only nonces come from it in this firmware.
 
-**One unreadable flash word can stop a key for good.** If the word is unreadable only once, and just then the log is copied to a new segment, the key is stored as damaged. It goes on only from its sleeping copy.
+**One unreadable flash word can stop a key for good.** If the word is unreadable only once, and just then the log is copied to a new segment, the key is stored as damaged. It goes on only from its sleeping copy. In today's design a new ceremony brings it back.
 
 **A reply doesn't name its request.** The host program therefore waits for 0.6 s of silence each time it connects. With many keys that can make the first votes after a restart late.
 
@@ -52,6 +69,5 @@ A wrong message in RAM isn't caught either: the last check takes message and lea
 ## Open in the design
 
 - **The host's search** weakens the scheme by an amount that we estimated and no cryptographer has checked (§7.3).
-- **Which leaf a duty takes may change.** The draft [ERC-8570](https://github.com/ethereum/ERCs/pull/2401) now ties leaves to epochs. This firmware counts up instead. With the draft's rule a key of 2^23 leaves would be too small for mainnet.
 - **New validators after the switch** may need another signature by the leanXMSS key (draft EIP-8394). This firmware doesn't make it.
 - **Network version.** The signed containers match consensus-specs v1.7.5. The state-root rule was checked on that version's own test blocks with a separate Python program, not with this firmware.

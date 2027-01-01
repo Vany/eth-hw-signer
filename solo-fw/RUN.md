@@ -1,6 +1,6 @@
 # Trying the test firmware on a board
 
-**Test keys only.** On 1 January 2027 we ran steps 2 to 11 once on a real board, and every answer was as written here ([the first run](FIRST-RUN.md)). From step 12 on, each answer is what the code should say, not what we saw. If yours differs, please open an issue with both.
+**Test keys only, and the older design:** the sleeping copy, `recover`, `extend` and `raise` below are gone from [today's specification](../docs/specification.md). On 1 January 2027 we ran steps 2 to 14 once on a real board, and every answer was as written here (steps 2 to 11: [the first run](FIRST-RUN.md)). From step 15 on, each answer is what the code should say, not what we saw. If yours differs, please open an issue with both.
 
 You need a WeAct STM32U585CIU6 core board with a 25 MHz crystal, `rustup`, `arm-none-eabi-objcopy`, `dfu-util`, and macOS or Linux. Two boards for the sleeping copy. The boards carry no coin cell in these steps.
 
