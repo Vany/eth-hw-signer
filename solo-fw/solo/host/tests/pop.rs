@@ -118,6 +118,7 @@ fn a_restart_in_mid_search_and_a_search_picked_up() {
 
 #[test]
 fn another_bls_on_the_same_key_writes_a_second_file() {
+    let _one = one_at_a_time();
     let (dir, b, tree) = setup("popbls");
     let a = bls_in_tree(&tree);
     let out_a = dir.join("a.bin");
@@ -205,6 +206,7 @@ fn the_fake_drops_its_job_after_the_first_working() {
 /// A file that exists isn't written over; one the disk has no room for is taken back, so the same command can run again.
 #[test]
 fn out_that_exists_stops_before_the_port() {
+    let _one = one_at_a_time();
     if let Some(dir) = std::env::var_os("FULL_DISK") {
         let err = pop::write_request(&PathBuf::from(dir).join("full.bin"), &[7; REQUEST_LEN]).unwrap_err().to_string();
         assert!(err.contains("not written: fix that, then send the same command again"), "{err}");
@@ -229,6 +231,7 @@ fn out_that_exists_stops_before_the_port() {
 
 #[test]
 fn threshold_and_bls_are_refused_before_the_port() {
+    let _one = one_at_a_time();
     let dir = scratch("popargs");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("out.bin");

@@ -64,4 +64,32 @@ Then eight more trial keys of pqkeygen, for the network above, became its eight 
 - **Blocks:** 8 blocks of five keys, with their payloads, stand in B's chain. The executable specs give the same state root for each. Both nodes finalized epoch 5, so our first three blocks are final.
 - 49 signatures, each on a leaf of its own.
 
-**Not shown:** a loss of power during a write or during a run; a coin cell; a second board; epochs of 32 slots; many keys of one board asked at the same moment; an outside builder's bid; any other client than Teku; a key that had really signed duties elsewhere; full keys of 2^32 leaves, which `pq-import` doesn't take.
+### Eight votes at the same moment, and a reset in the middle
+
+Eight public test keys on the board behind our router, without Teku (23:23 to 23:25 UTC). A small program asked for a vote of each key at the same moment, and sent a request again the way our patched Teku does: the same bytes after a second, for at most a quarter of a slot. Nine times the board was reset by software at a chosen place in the work on the first, fourth or eighth key. Two more resets came at other moments: one to try another vote while a leaf was open, one before all eight votes were asked for again.
+
+- **No vote was lost.** In the nine rounds and in the one without a reset, all eight were signed within 3 s.
+- **No leaf was used twice:** 137 signatures on 137 leaves, and the board's own count agrees. The Python of lean-xmss-specs accepts each one over the message our program worked out from the duty.
+- **Reset before the board gets the second half of a request (FINISH):** the same request, sent again, is signed on the leaf that was already open.
+- **Reset after the board has signed, with the reply lost:** the same vote is signed again on a new leaf. The lost signature stays unused.
+- **Another vote for the same epoch** was refused (`Slashable`), also while a leaf was open.
+
+### A damaged log
+
+We changed the board's log through the chip's own loader, while the counter and its registers kept their values, wrote the same firmware image again and started it (23:25 to 23:33 UTC). We had written down each answer beforehand, from the code. The board's state came as written each time. Once we had expected another refusal: with the newest manifest unreadable the board doesn't know its keys any more (`UnknownKey`).
+
+| What was changed | What the board said |
+|---|---|
+| nothing | `ready`, with the same counter |
+| the newest manifest erased | `frozen`, `Damage` |
+| the newest key record erased | `frozen`, `Heads` |
+| a manifest that names one record for two keys | `frozen`, `Heads` |
+| an older log put back whole | `frozen`, `Damage` |
+| the newest record and its manifest copied behind the log | `ready`; the next votes were signed on new leaves |
+| one wrong byte in a key's newest record | that key is frozen (`KeyFrozen`), another one signs |
+
+In the two `Heads` cases the board refused the vote we asked for. With its true log back it was `ready` again each time. At the end we erased the newest manifest once more and took the way out: after `wipe` and `provision` the board refused all eight old keys (`ActRefused`), and a new one signed.
+
+These were changes to correctly written flash. A word that the chip itself can't read is something else, and we haven't seen one.
+
+**Not shown:** a loss of power during a write or during a run; a coin cell; a second board; epochs of 32 slots; blocks of many keys at the same moment; an outside builder's bid; any other client than Teku; a key that had really signed duties elsewhere; full keys of 2^32 leaves, which `pq-import` doesn't take.

@@ -39,7 +39,7 @@ The offline tool of §5.3 and §10.4 isn't written either. `solo-host` plays its
 
 ## What nobody has seen yet
 
-- **The numbered steps of [RUN.md](RUN.md) after step 14 haven't run on a real board.** Steps 2 to 14 have, and after them a local network with a patched Teku, the second time with keys from pqkeygen ([what ran](FIRST-RUN.md)). Without a coin cell and unplugged for 15 minutes, the board lost its counter and froze, as it should. Untested there: a power cut in the middle of a write; the counter on a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; timing in any careful way.
+- **The numbered steps of [RUN.md](RUN.md) after step 14 haven't run on a real board.** Steps 2 to 14 have, and after them a local network with a patched Teku, the second time with keys from pqkeygen; also eight votes at once with resets in the middle, and a damaged log ([what ran](FIRST-RUN.md)). Without a coin cell and unplugged for 15 minutes, the board lost its counter and froze, as it should. Untested there: a power cut in the middle of a write; the counter on a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; timing in any careful way.
 - **The coin cell.** Whether the counter outlives an unplugged cable on a cell is read in the manual, not tried.
 
 ## Importing a key made by pqkeygen

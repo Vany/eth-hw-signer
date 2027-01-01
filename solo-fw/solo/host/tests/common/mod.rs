@@ -609,6 +609,14 @@ pub fn stops_before_the_board(good: &str, wrong: &str) {
     assert!(text.contains(&format!("unknown argument {wrong}")), "{good} {wrong}: {text}");
 }
 
+/// Held in `sign.rs` and `pop.rs` by every test that opens a transcript more than once or starts a process: between fork and
+/// exec that child has a copy of every open file, also of a lock another test has just dropped.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Runs this test again as a process whose files can't grow past 1 KiB: a write past that stops partway.
 pub fn in_a_full_disk(test: &str, dir: &std::path::Path) {
     let run = "trap '' XFSZ; ulimit -f 1; exec \"$0\" --exact \"$1\" --nocapture";
