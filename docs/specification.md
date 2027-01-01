@@ -170,7 +170,7 @@ The counter resets to 0 when USB power and the cell are both gone. A board can't
 
 **The board can't warn you.** On this board the chip sees the supply behind a diode, not the cell. So measure once a year. By our estimate, not tested, a fresh cell outlasts the board's two years of service (6.5); replace it early if it measures below 2.7 V.
 
-**A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`), keep a checksum of those registers, and reset that whole area when a board is set up anew: after its last epochs have been read if the board came up sound, before the wipe if its registers are lost or don't match. Its exact place among the steps of a wipe (6.6) is still open. The checksum isn't worked out: a power cut between a register and its checksum must not stop a sound board. The test firmware does none of this yet.
+**A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`), keep a checksum of those registers, and reset that whole area where its content is in doubt. **Never on a board that came up sound:** its counter has just been proved right. On a frozen board whose registers are lost or don't match, or whose counter is neither the value in its newest record nor one below it, the reset comes first in the wipe the admin has ordered. This order has been through no model yet, and a supply that sags while a new board is being locked (4.3) isn't covered. The checksum isn't worked out: a power cut between a register and its checksum must not stop a sound board. The test firmware does none of this yet.
 
 ### 4.3 Locking
 
@@ -193,12 +193,12 @@ Steps 1 and 2 matter because raising the level erases nothing: old records or an
 
 ### 5.1 What lies where
 
-| Who | Keeps | Loses at power-off |
+| Who | Keeps | Loses at every start |
 |---|---|---|
 | **Board** | settings, and the marks of each key | the package from the vault, still encrypted; the limit; both sessions |
 | **Host** | nothing secret: the public trees | |
 | **Vault** | for each board: the encrypted package, a link key, whether the board is stopped | |
-| **Oracle** | for each board: another link key, its limit `N`, whether it is released, whether it is stopped, its last epoch if one is set | when the board answered and what |
+| **Oracle** | for each board: another link key, its limit `N`, whether it is released, whether it is stopped, its last epoch if one is set, the highest epoch it ever gave it | when the board answered and what |
 | **Safe** | **the keys in the clear** | |
 | **Offline machine** | the admin key, the settings file, the journal (10.3) | |
 
@@ -350,7 +350,7 @@ A fifth, `SESS`, counts the sessions of section 9.
 6. Accept.
 
 **A frozen board signs nothing and commits nothing.** The way out is a **wipe**, ordered with the admin key at the offline machine, over a random number the board has just given out:
-1. choose a counter value above everything the store shows, including what its unreadable words may hide;
+1. choose a counter value above everything the store shows, including what its unreadable words may hide (after a loss of the registers the reset of 4.2 comes before this);
 2. write one record with the next admin key and that value into the spare segment; read it back, and set `LAST`. If the board was sound and a key's record readable, it also holds the highest epoch that key has touched. After a loss of the registers such epochs aren't used;
 3. raise the counter to that value;
 4. erase everything else, the sealed secrets included.
@@ -497,15 +497,17 @@ Each proposal carries a VRF reveal. It leaves the board **only together with the
 
 ### 9.1 The two servers
 
-- **The oracle** tells a board which epoch it is. It is a small server of the operator's own, in a different infrastructure from the host, so that one break-in doesn't give both. It has nothing to do with Lido's oracles. There may be spare machines; each one counts as an oracle and must be told of every stop, every last epoch and every release. All of this it writes to its disk before it confirms.
-- **A new board gets "wait" from the oracle until the operator releases it.**
+- **The oracle** tells a board which epoch it is. It is a small server of the operator's own, in a different infrastructure from the host, so that one break-in doesn't give both. It has nothing to do with Lido's oracles. There may be spare machines; each one counts as an oracle and must be told of every stop, every last epoch and every release. All of this it writes to its disk before it confirms. A machine added later gets no link key of a board that is closed or being closed.
+- **A new board gets "wait" from the oracle until the operator releases it.** Before a release, **every earlier signer of each of its keys is closed** for the epochs from `s` on, also a board that was prepared and never released: by a last epoch below `s`, by a stop after which the table in 10.2 allows this `s`, or by a wipe that showed a highest epoch below `s`. A wipe that showed none needs the stop as well. Without this rule somebody who was interrupted could release the earlier board later, and two boards would sign in the same epochs [search]. A board whose ceremony ended before its link keys left the offline machine needs no closing, but its id is marked as ended. **Each confirmation is in the journal (10.3) before the new board is released:** else a restored machine could lose a stop for good; this is reasoning.
 - **The vault** keeps each board's encrypted package and hands it out when the board asks. It can't open it.
-- **Stop:** the operator can stop a board at both. A stop is never lifted: the board comes back by a new ceremony, with new link keys. A server restored from a backup may have forgotten a stop, or a board's last epoch (10.1). So after a restore it answers every board "wait" until the operator has entered every stop and last epoch from the journal again; a last epoch that this machine had confirmed before is then taken without the check of 10.1.
-- **A machine that can't be reached** counts as having confirmed a stop or a last epoch only from the moment you have seen it switched off. Destroy its copy of the old board's link key before it runs again. For a planned change, `X` must be at least the epoch at that moment + `N` + 1; otherwise hold another ceremony with a later `s`.
+- **Stop:** the operator can stop a board at both. A stop is never lifted: the board comes back by a new ceremony, with new link keys. A server restored from a backup may have forgotten a stop, or a board's last epoch (10.1). So after a restore it answers every board "wait" until the operator has entered every stop and last epoch from the journal again; a last epoch that this machine had confirmed before, by the journal (10.3), is then taken without the check of 10.1 [search]. If the journal doesn't show that this very machine confirmed it, the last epoch is entered with the check of 10.1. Only if the machine refuses it does the next point apply, with its "wait" in place of being off: count from the moment the "wait" began, and destroy its copy of the old board's link key before the "wait" ends. Releases are entered again last; a forgotten one costs only duties.
+- **A machine that can't be reached** counts as having confirmed a stop or a last epoch only from the moment you have seen it switched off, and only as long as it stays off or no longer has the old board's link key: destroy its copy before it runs again. For a planned change, `X` must be at least the epoch at that moment + `N` + 1; otherwise hold another ceremony with a later `s` [search].
 
 **A session** is opened by the board, for each server apart. Both sides add fresh random numbers, and from these and the link key come two session keys, one for each direction. The board also adds a counter of its sessions (`SESS`, 6.5), so a session can't be played back. Messages are numbered and encrypted with AES-256-GCM; the board takes only the answer to its latest request. All answers of one server have the same length, so the host can't pick out a "stop" and drop it.
 
 ### 9.2 Keys come and go
+
+**A start is every entry into the firmware, whatever the cause:** power, a reset by software or the watchdog, the reset pin, a sagging supply. Before the board listens to the host it clears its RAM, resets the units for cryptography and USB, starts its clock and runs the start procedure of 6.6. So nothing from the run before is used: no package, session, epoch, random number or opened secret. The test firmware doesn't do all of this yet.
 
 **After a start the board has no keys.** It asks the vault for its package, checks it, and keeps it in RAM **still encrypted.** Each operation opens the one secret it needs and wipes it.
 
@@ -515,7 +517,7 @@ Each proposal carries a VRF reveal. It leaves the board **only together with the
 - the oracle names an impossible epoch (9.3);
 - the host asks it to forget. That needs no signature, because it does no more than pulling the cable;
 - its crystal stood still;
-- the power goes.
+- it starts again, for any reason.
 
 Then it needs both again, each in a new session. An entry that was open is burnt. Nothing is written to the flash by this, so a host that causes it again and again wears nothing out.
 
@@ -570,9 +572,9 @@ For a new release, other settings, or a board at the end of its two years.
 
 1. **Ceremony for the spare board,** with an `s` some hours ahead: more than `N` + 2 epochs, and time to plug the board in and check it. Choose one in which none of the keys proposes in the first slots: preferences for those can't be signed an epoch before.
 2. Plug it in beside the old one. It opens its sessions and reports; the oracle answers "wait". See that it is healthy.
-3. **Enter the old board's last epoch, `X = s − 1`, at every oracle machine.** If the keys come from several old boards, do this for each of them. A machine takes `X` only if it is at least its own epoch + `N` + 1. **`N` is the old board's limit,** also if the new one has another. A last epoch is never raised or removed.
-   **Only when every machine has confirmed, enter `X` at the host and release the new board at each machine.** If it were released earlier, a hostile host could join the new board to a machine that has released it, and the old one to a machine that hasn't capped it.
-   If a machine refuses because it is too late, don't release the new board anywhere: wipe it and hold another ceremony with a later `s`. A machine that already holds the lower last epoch keeps it, and counts as having confirmed. The old board may then stop before the new one starts, and the keys are silent in between.
+3. **Enter the old board's last epoch, `X = s − 1`, at every oracle machine.** If the keys come from several old boards, do this for each of them. A machine takes `X` only if it is at least its own epoch + `N` + 1; if it ever gave this board a higher epoch than its present one, it counts from that. **`N` is the old board's limit,** also if the new one has another. A last epoch is never raised or removed.
+   **Only when every machine has confirmed, enter `X` at the host and release the new board at each machine.** If it were released earlier, a hostile host could join the new board to a machine that has released it, and the old one to a machine that hasn't capped it. Whoever is interrupted during this goes on where they stopped: a release or a host entry still missing costs only duties. But if the change was given up in between, nothing more is released.
+   If a machine refuses because it is too late, don't release the new board anywhere: take it out of the host's list at once and mark its id as ended, there and in the journal; wipe it and hold another ceremony with a later `s`. A machine that already holds the lower last epoch keeps it, and counts as having confirmed. The old board may then stop before the new one starts, and the keys are silent in between.
 4. Up to `X` the host sends duties to the old board, from `s` on to the new one. It goes by the operator's `X`, never by the oracle's word.
 5. After `X`: stop the old board at the oracle and the vault, unplug it and wipe it at the offline machine. It is the next spare.
 
@@ -580,9 +582,12 @@ For a new release, other settings, or a board at the end of its two years.
 
 **No vote is lost if the chain justifies epoch `X` on time.** If not, the new board waits for it.
 
-It holds with a hacked host, and with a hacked oracle and an honest host [search]. The search had one oracle machine; the order of step 3 for several of them is reasoning. **It doesn't hold if both are hacked** (section 2).
+It holds with a hacked host, and with a hacked oracle and an honest host [search]. The order of step 3 was searched with two oracle machines, more than two weren't. **It doesn't hold if both are hacked** (section 2).
 
-**The host picks the signer by epoch:** from its `s` to the last epoch the operator entered. Closing a signer by 10.2 ends its range at once. It knows each signer by its public keys, not by its port. If no signer may sign for an epoch, or two might, it asks none and calls the operator. No signer takes over by itself.
+**The host picks the signer by epoch:** from its `s` to the last epoch the operator entered. Closing a signer by 10.2 ends its range at once, and the operator enters every closing at the host as well. The host knows a signer by its board id, which is new at every ceremony, never by its port, and learns from it which public keys it holds. A new id is a new signer. The id of a signer that was closed by 10.2, is past its `X` or was given up is marked as ended, and an ended id is never taken in again. If two connections show one id, the host asks both for it again and closes for good the one that doesn't answer. If both answer, neither is asked for a signature until the operator has removed one. If no signer may sign for an epoch, or two might, it asks none and calls the operator. No signer takes over by itself. Three rules go with it, for an honest host and one hacked oracle machine:
+- **A signer is taken into the host's list only if its `s` is above the last epoch the key was signed for here** [search: breaks without it]. That is asked once, not when a signer in the list connects again.
+- **A signer that isn't connected keeps its range,** so two ranges still mean that nobody is asked [search: breaks without it].
+- **The list and that last epoch are on the disk,** the epoch before the request goes to the signer. Forgetting the epoch broke in the search; the rest is reasoning. A host set up anew or restored from a backup takes its list from the journal. It sends no duty of the epoch in which it starts or of an earlier one.
 
 ### 10.2 A lost board
 
@@ -598,9 +603,9 @@ It holds with a hacked host, and with a hacked oracle and an honest host [search
 - **Never below an `s` this key had before,** whatever the row gives (see above).
 - **Release the new board at the oracle** (9.1) only once the old one is closed. An old board that has a last epoch `X` at every oracle machine (10.1) needn't be closed first, if the new one starts above `X`.
 - **If a new board was already set up when the old one was lost,** release it only if its `s` is at least what this table gives, for every key on it. Otherwise wipe it and hold another ceremony.
-- **For a signer in software** "no power" means: the program is ended and its file deleted, or its computer is off. If it was joined by ssh and its whereabouts are unknown, that connection has to be cut as well.
+- **For a signer in software** "no power" means: the program is seen ended and its opening key (10.4) is destroyed, or its computer is off. If it was joined by ssh and its whereabouts are unknown, that connection has to be cut as well.
 - **Stop it at every oracle machine and at the vault, also if it is dead.** A board that looked dead could be plugged in again at a hacked host.
-- **The clocks** of oracle and offline machine may together be wrong by less than one epoch.
+- **The clocks** of oracle and offline machine may together be wrong by less than one epoch. An oracle whose clock ran ahead has raised the board's limit with it, and setting the clock right doesn't lower that. So each oracle machine keeps, for each board, the highest epoch it ever gave, on its disk and written before it answers. It names that epoch when it confirms a stop, and the epoch goes into the journal. If it is higher than the present one, count from it, here and in the check of `X` (10.1). If the number is lost or comes from a backup, take the most that clock can have been ahead. A machine whose clock jumps ahead by more than an epoch gives no epoch and calls the operator: a wild value, once kept, would hold up every later change. This too is reasoning.
 - **If the old host can't be reached** and nobody can switch it off: **under review.** Our advice is to wait until somebody can.
 
 **How long the key is silent:** in the first row for the ceremony, unless a hostile host had the board sign ahead. In the others, with a limit of one hour, **a little over an hour** (64 to 70 minutes, calculated) from the moment the old board is closed. Noticing the loss comes on top, and votes wait longer if the chain doesn't justify epochs on time. A shorter limit makes it shorter, but then a shorter outage of the oracle stops every board.
@@ -611,7 +616,7 @@ It holds with a hacked host, and with a hacked oracle and an honest host [search
 
 ### 10.3 The journal
 
-A plain list on the offline machine: each ceremony and wipe, each key's `s` and limit, when and how a board was closed or its last epoch `X`, and every leaf spent on a registration, **before** it is used. It helps the operator and forbids nothing. If it is lost, the operator has to know the old board's limit, the highest `s`, and when the board was stopped.
+A plain list on the offline machine: each ceremony and wipe with the board's id, each id that has ended, each key's `s` and limit, when and how a board was closed or its last epoch `X`, **which oracle machine confirmed each stop and each `X`, or was seen off or had its link key destroyed instead, and when,** each release, and every leaf spent on a registration, **before** it is used. It helps the operator and forbids nothing. If it is lost, the operator has to know the old board's limit, the highest `s`, and when the board was stopped. If an oracle machine or the vault then has to be restored too, first destroy every link key on it, also those of boards you no longer have; then every board gets a new ceremony.
 
 ### 10.4 The signer in software
 
@@ -635,19 +640,19 @@ The signer's code isn't tied to the board. The same core can also run as a progr
 **What is the same as on a board:** the duty rules, the leaves, the limit, oracle and vault.
 
 **What differs:**
-- **After every start it waits.** A computer has no counter outside its disk, and a disk may lose what it has confirmed. So at a start the program trusts no file about what it has signed. Each key goes on only at the first epoch it hears from the oracle + `N` + 2, or at its `s` if that is later, and before it signs anything its marks are raised to those of a key that starts there. This is the rule for a dead board, used on itself. It holds with the program's marks gone altogether [search: one restart, in planned changes]; going on at once doesn't. It needs the oracle's words after the start to be no more than one epoch lower than those before. With a hacked oracle and a hostile host, the case we don't cover, this signer alone can use a leaf twice.
+- **After every start it waits.** A computer has no counter outside its disk, and a disk may lose what it has confirmed. So at a start the program trusts no file about what it has signed. Each key goes on only at the first epoch it hears from the oracle + `N` + 2, or at its `s` if that is later, and before it signs anything its marks are raised to those of a key that starts there. This is the rule for a dead board, used on itself. It holds with the program's marks gone altogether [search, in two models: one with the marks gone and one restart, one of the epochs alone with any number of restarts]; going on at once doesn't. It needs the oracle's words after the start to be no more than one epoch lower than those before. If the oracle's clock ran ahead by an epoch or more and was set right, start the program only once the present has reached the highest epoch the oracle ever gave. With a hacked oracle and a hostile host, the case we don't cover, this signer alone can use a leaf twice.
   - **The price: about an hour of silence,** with a limit of one hour, **after every start:** a power cut, a crash, an update of that computer.
   - **When it takes over by 10.1,** it hears its first epoch only when it is released. So choose `s` that far ahead: release it at epoch `s` − `N` − 2 or before (`N` is the program's own limit here), or the first epochs have no signer.
-  - In return an older file put back does no harm, and no signature waits for the disk. While it runs, its memory is the record. It still writes each record to the file, and at a start the higher marks count.
-- **Its settings and sealed secrets** are in that file too. If they are lost, it is a dead board (10.2).
-- **Never two programs at once on one file or its copies.** Before it reads anything it locks a file that is never renamed or replaced, so a second start fails while the first program still lives. It can't see a copy. So the copy that brought the file from the ceremony is destroyed after the first start.
+  - In return an older file put back does no harm, and no signature waits for the disk. While it runs, its memory is the record. It still writes each record to the file, and at a start the higher marks count; an unfinished entry is burnt, as on a board.
+- **Its settings and sealed secrets** are in a file of their own, never written again after the ceremony. If it is lost, the program is a dead board (10.2).
+- **Never two programs at once on one set of files or its copies.** Before it reads anything it takes a lock (`flock` or an open-file-description lock; an ordinary `fcntl` lock is lost too easily) on that settings file, which is never renamed or replaced, so a second start fails while the first program still lives. It can't see a copy. So the copy that brought the settings from the ceremony is destroyed after the first start.
 - **Restored memory is no start,** so nothing waits and the old marks come back with it: a leaf twice and a double vote, even with an honest host. So no snapshot of a virtual machine with its memory, no hibernation and no process checkpoint while the program runs. On a host that is itself a virtual machine this is the operator's to ensure.
 - **The key that opens its secrets** is entered by the operator at each start and is only in RAM. So is the package. Until someone enters it after a power cut, the keys are silent, and the wait above comes after that. No validator key lies in the clear on the disk. For that, swap, core dumps, sleep and hibernation must be off. Root on that computer can read it from RAM. **If a computer that is switched off is stolen, this opening key is the only barrier:** with the file it opens the link to the vault, and a hacked host may have recorded the package on its way. So it never travels or lies together with the file.
 - **Its clock** must go on counting while the computer sleeps, and the host must not set it. **Its secrets** come from one random source, the offline machine's, not from two as in 5.2.
 - **It says that it is software,** in its state and in its reports to the oracle. Settings made for a program are refused by a board, and the other way round.
 - **Mainnet:** a board must be locked for it, and a program can't be. Only the software build has that exception.
 
-**Closing a program:** end it, stop it at the oracle and the vault, delete its file and destroy its opening key. Its file isn't trusted for a last epoch, so the first row of 10.2 is never for a program: it counts as a dead board unless its end was planned (10.1).
+**Closing a program:** end it, stop it at the oracle and the vault, delete its files and destroy its opening key. Its record isn't trusted for a last epoch, so the first row of 10.2 is never for a program: it counts as a dead board unless its end was planned (10.1).
 
 **If somebody may have copied the key** from that computer's memory, closing the program isn't enough, and no other signer may take the key over: exit the validator.
 
@@ -713,7 +718,7 @@ Not part of SOLO, and we promise no date. Several boards on different hosts will
 
 **Not settled either:** the admin key's signature scheme (we propose ML-DSA-65) and who keeps the release keys.
 
-**What the small models don't cover:** the encrypted sessions, the alarms, the layout of the record in flash, several oracle machines, a fork that changes the epoch, clocks beyond the bounds named here, the release of a new board, and everything about the signer in software but its wait after a start. They show that the rules fit together within small bounds, not that an implementation is right.
+**What the small models don't cover:** the encrypted sessions, the alarms, the layout of the record in flash, more than two oracle machines, a fork that changes the epoch, clocks beyond the bounds named here, and everything about the signer in software but its wait after a start. They show that the rules fit together within small bounds, not that an implementation is right.
 
 **Before we recommend mainnet:** three months of continuous duties on a test network, a peer audit of the code that decides what may be signed, and an outside cryptographer's review of the host search (7.3).
 
