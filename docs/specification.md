@@ -148,7 +148,7 @@ The counter resets to 0 when USB power and the cell are both gone. A board can't
 3. Change the cell. Measure again at the pins `VB` and `GND`, not on the cell, which also shows a bad contact.
 4. Cut USB power for a minute, restore it, and check the board's state by a signed request (10.1). The host could lie about it.
 
-**The board can't warn you.** On this board the chip sees the supply behind a diode, not the cell. So measure once a year and replace by date, every three years. Never change both boards of a pair on the same day: do the second after the first has passed step 4. Use cells of different batches.
+**The board can't warn you.** On this board the chip sees the supply behind a diode, not the cell. So measure once a year. By our estimate, not tested, a fresh cell outlasts the board's two years of service (6.5). Never change both boards of a pair on the same day: do the second after the first has passed step 4. Use cells of different batches.
 
 **A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`), keep a checksum of those registers, and reset that whole area when a board is initialised anew. Where in the steps of a wipe (6.6) that reset goes is open. The test firmware does none of this yet.
 
@@ -320,6 +320,8 @@ Each key may use **3 leaves per epoch, with a burst of 35.** The allowance refil
 
 **Life of the flash, estimated:** about 4.5 years with 10 active keys at the full rate cap, 2.2 years with 20; about 13 and 6.5 years in honest use. A hostile host that only cuts the power needs about 1.9 years, and about one year if it also drives every key at the cap. The operator would see missed duties from the first day.
 
+**A board's service life is two years.** After that its keys go to a new board with a new cell. The estimates above leave room for that unless a hostile host wears the flash out by cutting the power: that takes about 1.9 years by itself, and about one together with every key at the cap. **Open:** a planned move (10.1) takes the active keys along, but this version can't make new sleeping copies (10.3), so replacing a board costs its partner's keys their second copy.
+
 ### 6.6 The rollback counter
 
 `live` is the value of the hardware counter. Every commit's records carry `A_rec = live + 1`. After the record and its manifest are written and read back, and `LAST` names the manifest, the counter goes up by one. Only then does anything leave the board or touch `S`. The offset `O` is 2, so a working board's counter never equals a reset one.
@@ -399,7 +401,7 @@ The board tries `c = 0, 1, 2, …` with `R = (R0 + c) mod 2^160` until the 80 di
 5. Compute the digits again from the record, compare, open `S`, compute the 80 values, wipe `S`.
 6. Compute the digits a third time, from the `R` in the finished signature. Complete all 80 chains by these, and climb to the key's root. Only if that gives the right root does the signature leave.
 
-**What this costs in security.** A hostile host may choose among about 25 valid `c`. By our own estimate that costs about 6.5 bits of the scheme's 159, in the worst case. The estimate ignores quantum attacks and covers a single full-size key, while an operator has many, and ours have fewer leaves than the scheme's maximum. The published formal proof covers only signers without this choice. **An outside cryptographer has to review it before we recommend mainnet.** If the review finds it unsafe, we have no fast enough fallback on this chip.
+**What this costs in security.** A hostile host may choose among about 25 valid `c`. By our own estimate that leaves about 153.5 bits at the leaf that suits the attacker best, where the standard signer has 159. That is a loss of about 5.5 bits; counted from the full 160 of the hash, as we did in our grant application, it is 6.5. The estimate ignores quantum attacks and covers a single full-size key, while an operator has many, and ours have fewer leaves than the scheme's maximum. The published formal proof covers only signers without this choice. **An outside cryptographer has to review it before we recommend mainnet.** If the review finds it unsafe, we have no fast enough fallback on this chip.
 
 ### 7.4 Faults and side channels
 
@@ -547,7 +549,7 @@ Not part of SOLO, and we promise no date. Several boards on different hosts will
 - **Import from other tools** (5.5).
 - **Where the line for physical access lies** (section 2).
 - **The boot stage's log, TrustZone, and a second signature by the operator on updates** (9).
-- **Tying the fee recipient into blocks with an outside bid** (7.1), and **making a new sleeping copy from a running board** (10.3).
+- **Tying the fee recipient into blocks with an outside bid** (7.1), and **making a new sleeping copy from a running board** (10.3), which replacing a board after its two years needs.
 
 **To be tested on real boards before anything is locked:** that the counter and the four registers keep their values on the cell and through a change of cell; that only our firmware can step the counter; writing past a cut word; an interrupted erase; how long a wipe takes; the crystal's accuracy; the whole lock order up to its last step; power cuts at every point of a commit.
 
