@@ -4,83 +4,60 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      rebuild-image:
-        description: "Rebuild the dev image even if its tag already exists"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
-  packages: read
 
 env:
   CARGO_TERM_COLOR: always
-  IMAGE: ghcr.io/vany/eth-hw-signer-dev
 
 jobs:
-  # The dev image (docker/dev.Dockerfile) is built once per content of
-  # docker/dev.Dockerfile + rust-toolchain.toml: the tag is their hash. If the
-  # tag is already in the registry, this job only reports it; every other job
-  # runs inside that image and installs nothing.
-  image:
-    name: dev image
+  signatures:
+    name: the 68 signatures, by the separate checker
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      ref: ${{ steps.tag.outputs.ref }}
+    defaults:
+      run:
+        working-directory: leanxmss-bench/code/checker
     steps:
-      - uses: actions/checkout@v4
-      - id: tag
-        run: |
-          tag=$(cat docker/dev.Dockerfile rust-toolchain.toml | sha256sum | cut -c1-16)
-          echo "ref=$IMAGE:$tag" >> "$GITHUB_OUTPUT"
-          echo "dev image: $IMAGE:$tag"
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: exists
+          workspaces: leanxmss-bench/code/checker
+      - name: check
         run: |
-          if [ "${{ inputs.rebuild-image }}" != "true" ] && docker manifest inspect "${{ steps.tag.outputs.ref }}" >/dev/null 2>&1; then
-            echo "build=false" >> "$GITHUB_OUTPUT"; echo "already in the registry, not rebuilding"
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.exists.outputs.build == 'true' && github.event_name != 'pull_request'
-        run: |
-          docker build -f docker/dev.Dockerfile -t "${{ steps.tag.outputs.ref }}" -t "$IMAGE:latest" .
-          docker push "${{ steps.tag.outputs.ref }}"
-          docker push "$IMAGE:latest"
+          set -o pipefail
+          cargo run --release --locked -- check ../../key ../../results/transcript.txt board-1 68 e9fed9b6dd6e | tee out.txt
+          grep -q 'checked=68 expected=68 distinct_leaves=65 bad=0' out.txt
 
-  test:
-    name: cargo test (host)
-    needs: image
+  tests:
+    name: tests (${{ matrix.crate }})
     runs-on: ubuntu-latest
-    container:
-      image: ${{ needs.image.outputs.ref }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [lean-core, lean-host, keccak-m33]
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-      - run: rustc --version && scripts/test.sh
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: leanxmss-bench/code/${{ matrix.crate }}
+      - run: cargo test --release --locked
+        working-directory: leanxmss-bench/code/${{ matrix.crate }}
 
-  core-m33:
-    name: signer-core for Cortex-M33 (thumbv8m.main-none-eabihf, with BLS)
-    needs: image
+  cortex-m33:
+    name: the board's firmware, and its Keccak on an emulated Cortex-M33
     runs-on: ubuntu-latest
-    container:
-      image: ${{ needs.image.outputs.ref }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p signer-core --locked --target thumbv8m.main-none-eabihf
-      - run: cargo build -p signer-core --locked --target thumbv8m.main-none-eabihf --no-default-features
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            leanxmss-bench/code/lean-u585
+            leanxmss-bench/code/keccak-m33/qemu
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - run: cargo build --release --locked
+        working-directory: leanxmss-bench/code/lean-u585
+        env:
+          U585_HSE_HZ: "25000000"
+      - run: ./qemu/run.sh
+        working-directory: leanxmss-bench/code/keccak-m33

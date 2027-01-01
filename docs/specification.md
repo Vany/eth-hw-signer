@@ -1,491 +1,560 @@
-[eth-hw-signer](../README.md) › [Docs](README.md) › Specification
+[eth-hw-signer](../README.md) › Specification
 
-# eth-hw-signer — specification
+# eth-hw-signer: specification of the leanXMSS signer
 
-*Public edition of the specification v1.39a, December 2026.* The document says **what** the system must do and how it is accepted; every requirement is written once, in its own place. Requirement numbers (FR — functional, NFR — non-functional, L — accepted limits) are not reused; gaps in the numbering are withdrawn requirements. None of what is described has yet been run on a real device. The other documents in this directory explain the design; where they and this specification differ, the specification wins.
+*1 January 2027.* This page says how to build the signer we call **SOLO**: one board signs for a key, and a second board holds a sleeping copy. It replaces our BLS specification, which is kept under the tag [`bls-design`](https://github.com/Vany/eth-hw-signer/tree/bls-design).
 
-**Requirement IDs.** FR-n and NFR-n are the English names of ФТ-n and НФТ-n in the earlier Russian edition of this specification and in the grant forum thread; the numbers are the same. Cyrillic letter suffixes and item letters map by position, а б в г д е → a b c d e f: FR-43a = ФТ-43а, FR-106 (c)/(d) = ФТ-106 (в)/(г). L-n, T-n, milestone names and section numbers are unchanged.
+**Most of this has never run on a real board, and no outside person has reviewed it.** Each part carries one of these marks:
 
-**Markers.** ***PRELIMINARY*** — a trust boundary confirmed neither by code nor by a measurement on hardware; everything about chip protection is marked this way. **[estimate]** — a calculation, not a measurement. **[DEFAULT]** — a number that is configurable and is tested in M1. **SOLO / CLUSTER** — which mode a requirement applies to (§3.1); with no marker, it applies to both. ***OPEN*** — a question not yet decided (§13).
-
-## How to read this document
-
-| § | Title | What is there | Explained in |
-|---|---|---|---|
-| 0 | What is unique | the principle (trust only what the chip checks), the main design argument | [README](../README.md) |
-| 1 | Purpose and parts | the board, host service, admin tool, key server, watcher, CLUSTER service | [architecture.md](architecture.md) |
-| 2 | Tiers, hardware, placement | two tiers, one firmware; the farm-tier chip (STM32U5 with SAES, e.g. U585; final after the M0 benchmark), lock-down settings, power, placement | [README](../README.md#hardware) |
-| 3 | Modes, scope, project | SOLO and CLUSTER, budget, project decisions | [modes.md](modes.md) |
-| 4 | Rules for both modes | signing core, loading a key, theft layers, tampering, memory, admin commands, revocation and exit, watcher and policy, moving a key | [key-lifecycle.md](key-lifecycle.md), [theft-and-exit.md](theft-and-exit.md), [architecture.md](architecture.md#admin-commands), [modes.md](modes.md#moving-a-key-to-another-board) |
-| 5 | SOLO only | one key, one board; no time | [modes.md](modes.md#solo-one-key-one-board) |
-| 6 | CLUSTER only | pair, votes, leases; signed time; pair safety; the service | [modes.md](modes.md#cluster-two-boards-and-an-arbiter), [slashing-protection.md](slashing-protection.md#cluster-the-start-of-run-floor) |
-| 7 | Key lifecycle | where each secret lives; import, start, replacement; the key in memory; firmware and update; Gloas (ePBS) | [key-lifecycle.md](key-lifecycle.md) |
-| 8 | API, signing, slashing protection | remote-signing API, signing roots, floors, the bound written ahead | [slashing-protection.md](slashing-protection.md) |
-| 9 | Protocol, adapters, post-quantum readiness | the device protocol, client adapters, scheme identifiers | [architecture.md](architecture.md#protocol) |
-| 10 | Non-functional requirements | deadlines, capacity, flash wear, releases, licences, locked debug; an index of where the other NFRs live (NFR-24 and NFR-25 are in §4.7) | [README](../README.md#hardware) |
-| 11 | Threat model and accepted limits | what we promise; the L-table of accepted limits | [threat-model.md](threat-model.md) |
-| 12 | Acceptance | milestones M0, M1, M2 and before mainnet; the simulation controls | [README](../README.md#status) |
-| 13 | Open questions | design and technical questions still open | — |
-
-**Requirements most often asked about.**
-
-| Question | Where |
+| Mark | Meaning |
 |---|---|
-| Can the host get a key or a slashable signature? | §11.1; [threat-model.md](threat-model.md) |
-| What happens on power loss? | FR-66, NFR-22; [slashing-protection.md](slashing-protection.md#cost-of-a-power-loss) |
-| What happens on a tamper? | FR-97, FR-99; [key-lifecycle.md](key-lifecycle.md#tampering) |
-| The chip lock check at every power-on | FR-115; [key-lifecycle.md](key-lifecycle.md#lock-check-at-every-power-on) |
-| A compromised host | FR-116; [threat-model.md](threat-model.md) |
-| A board stolen while off and taken to a lab | NFR-25; [theft-and-exit.md](theft-and-exit.md#a-board-carried-off-powered-down) |
-| A board on site, attacked in place | NFR-24; [theft-and-exit.md](theft-and-exit.md#the-site-condition) |
-| Leases and the arbiter | §6.1 (FR-64, 67, 69–72, 74, 75, 77, 79); [modes.md](modes.md#leases) |
-| Signed time | FR-76, FR-77; [modes.md](modes.md#time) |
-| Admin commands and signature schemes | FR-11 … FR-16, FR-113; [architecture.md](architecture.md#admin-commands) |
-| Self-attestation | FR-107 … FR-109; [architecture.md](architecture.md#self-attestation) |
-| Gloas (ePBS) | FR-106 |
+| **[board]** | ran on the real board, in the [measuring firmware](../leanxmss-bench/) |
+| **[model]** | written in our test firmware and tested on a software model of the board; not yet run on a real one. The test firmware isn't in this repository yet |
+| **[paper]** | designed, not written |
 
-This specification refers to two protocol specifications by name (board-wire-v1, key-server-v1) and to the software model. They are not yet in this repository.
+Parts of the design are still being decided. The text describes the version we hold today and says **under review** where it may change; section 13 lists those points.
+
+| Part | Section | Status |
+|---|---|---|
+| leanXMSS signature with the search on the host | 7.3 | [board] with a test key; [model] with the record and the rules |
+| Message parsing, duty rules, ceiling | 7.1 | [model] |
+| Leaf record, rollback counter, rate cap | 6 | [model] |
+| VRF reveal, state root of a block | 8 | [model] |
+| Payload envelope of a self-built block | 7.1 | [model] |
+| Proof of possession | 5.4 | [model], without the offline tool's checks |
+| Sleeping copy, Recover, raise, release | 10 | [model], with unsigned commands |
+| Admin orders: one-time numbers, signing times, fork schedule, ceilings, wipe | 5.1, 6.6, 7.1 | [model] |
+| The admin's signature on those orders | 5.1 | [paper]; the test firmware doesn't check who sent an order |
+| Defences against faults | 7.4 | the repeated computation, the check before release and the anomaly count are [model]; the rest [paper] |
+| Sealed keys, encrypted import, board certificate | 5 | [paper]; the test firmware uses a stand-in that protects nothing |
+| Moving a key, receipts | 10.1 | [paper] |
+| Permanent lock, boot stage, signed update | 4, 9 | [paper] |
+| Coin cell and its replacement | 4.2 | [paper] |
+| Offline tool | 5.3, 10.4 | [paper] |
+| Importing a key made by another tool | 5.5 | [paper], under review |
+| Cluster | 12 | [paper], later |
+
+**Words used.** A **leaf** is one of the one-time keys inside a leanXMSS key. A **duty** is a message a validator signs: a vote, a block and so on. **`M`** is the 40-byte message that gets signed: the 32-byte signing root and 8 zero bytes. **`R`** is the randomizer of a signature and **`c`** the count that leads to it (7.3). A key is **active** on the board that signs for it and **cold** where a sleeping copy lies. A key's **marks** are the highest slots and epochs it has signed; its **floors** are its marks and its next leaf. To **burn** a leaf is to mark it used without a signature. **Flash** is the chip's permanent memory. The **host** is the computer the board is plugged into. The **operator** owns the keys; the **admin key** is the operator's, kept offline.
 
 ---
 
-## 0. What is unique and what it rests on
+## 1. The product
 
-What the signer outputs is standard; the novelty is in HOW it is done. That is why **the functionality is standard on purpose** (FR-1, FR-2: clients see an ordinary Web3Signer remote signer), and the novelty is in the trust boundary, which runs inside the device, not at the host.
+**Open firmware for a small board that you buy yourself.** We publish links to hardware that fits, signed releases and a guide. You buy the board and the coin cell, flash the firmware and lock the chip for good. We don't make, sell or ship hardware. None of the releases, the lock or the guide exist yet, so for now a board is for test keys only.
 
-**Principle.** We trust only what is checked inside the dongle's chip: signatures by a key pinned at initialisation (FR-57) or by an M-of-N command (FR-11), bound to a fresh dongle nonce or a strictly increasing counter (FR-12). Everything between the chips — host, USB, network, the store — is hostile transport: only availability suffers from it. Human admin keys are in hardware tokens (FR-11).
+**For whom:** operators with tens or a few hundred validators on their own machines. A board works with 10 keys and holds sleeping copies of its partner's 10.
 
-**Main design argument.** A board with its own floors in flash cannot make a slashable pair by itself. Every path to a pair requires a second signer of the same key or a flash rollback. Therefore: SOLO does not allow a second signer at all; CLUSTER allows one only under the lease rule, which the device itself checks (§6).
+### 1.1 Parts
 
-| Property | Requirements |
+The prototype is built for this hardware. **The design isn't tied to one chip:** if the requirements change, or a more suitable chip turns up, we change it. We plan to test one that may be able to do the search of 7.3 itself. Section 4 keeps apart what the design needs and what this chip gives.
+
+| Part | The prototype's | Note |
+|---|---|---|
+| Board | WeAct STM32U585CIU6 core board, 2 MB flash, 25 MHz crystal | stock. Two per 10 to 20 validators |
+| Coin cell | 3 V lithium, CR2032 | keeps the rollback counter alive without USB power (4.2) |
+| Cell holder | any CR2032 holder with two wires | goes to the header pins `VB` and `GND`. The board has no holder of its own |
+| Cable | USB-C, data | |
+
+One board with its cell and holder costs about $14. Check what arrives: the chip's marking, and a crystal of 25 MHz. Firmware built for another crystal runs the chip at the wrong speed.
+
+Whichever chip it is, the product must work on a ready-made board that anyone can buy.
+
+### 1.2 From parts to a working pair [paper]
+
+1. Buy two boards, two cells from different batches and two holders.
+2. On a clean computer that stays offline, run our installer. It checks the release's signature, erases and writes the chip, makes a trial update, erases the chip and writes the release again, reads everything back, and only then locks the chip (4.3). Until the lock, whoever controls that computer controls the board.
+3. Fit the cell. Let the installer provision the board: it makes the board's own keys and stores your admin key.
+4. Unplug the board for a minute, plug it back in, and check that it comes up unfrozen. This proves that the cell holds the counter. No key goes in before that.
+5. Make the validator keys on the offline computer (5.3), each for both boards.
+6. Plug the boards into their hosts, on separate power.
+7. Register the keys once both boards have confirmed them (5.4).
+8. Once the registrations are final and checked, or registrations have closed, enter the leanXMSS fork into each board's schedule, at least two epochs before it. Without that entry a board refuses every duty.
+
+A board can't prove from a distance that it is genuine: there is no manufacturer's certificate behind it. That is why it is installed on a computer you trust.
+
+### 1.3 What we don't build
+
+A server, an enclave on a large processor, a hosted service, or a BLS signer. There is no threshold signing in SOLO, no aggregation and no sync-committee messages.
+
+### 1.4 What it follows
+
+- **leanXMSS:** [lean-xmss](https://github.com/leanEthereum/lean-xmss) `1ae5698`, with `formal/Scheme/Spec.lean` as the normative text: trees of height 32, 80 chains of 4 values (digits 0 to 3), digit sum 160, 20-byte values, 40-byte messages, 2 264-byte signatures.
+- **Consensus:** consensus-specs `specs/izar` at `b756863`, PQ Orbit ([EIP-8558](https://eips.ethereum.org/EIPS/eip-8558)). We compared it with v1.7.5: every message the test firmware signs is unchanged, and the state-root rule of section 8 gives the right result on the 1 015 distinct blocks we took from that release's minimal-preset tests. That check was of the rule, not of the firmware.
+- **Keys and registration:** [EIP-8483](https://eips.ethereum.org/EIPS/eip-8483) at `0c6b1c1a`. Leaves outside duties: ERC-8570 (a draft) at `db00ad6e`.
+
+---
+
+## 2. Threat model
+
+**What is protected:** the signing seed `S`, the randomizer secret `prf` and the VRF seed `V`; each leaf's single use; and the validator's safety, meaning no slashable signature and no registration or exit the operator didn't order.
+
+| Attacker | Can | Can't |
+|---|---|---|
+| **Root on the host.** The main case | send, drop, repeat, reorder and delay any request; choose every message; lie about the time; cut the board's power; keep old orders and replies and send them later | write the board's record or roll it back; read a secret; run code on the board; speed up its clock |
+| **Someone with the board in hand** | all of that; glitch the supply and the clock; measure power and radiation | read or reflash a locked chip. We add defences (7.4) and claim no immunity |
+| **The operator, by mistake** | give one key to two boards as active; call a live board dead; restore an old backup of the offline tool | section 10.4 |
+
+What follows from the first row:
+- **The board's own record is the only guard.** The chain accepts a signature at any leaf, so nobody else would notice a second use.
+- **There is no remote "freeze" command.** It would travel through the host, and a hostile host would drop it. What stops a compromised host is unplugging the board, moving the key through a clean host, or letting the ceiling run out (7.1).
+- **The host can always deny service.** It can stop or delay signing, block a key up to its ceiling by having it sign far ahead, waste leaves and wear within the caps, and choose what a vote says within the slashing rules. The board has no view of the chain.
+
+**Outside the model:** a compromised offline computer during installation or key making; a stolen release key; a laboratory that opens the chip; a break of Keccak or leanXMSS. Whether a person who can touch the board without laboratory tools (take out the cell, for example) belongs inside is **under review**. In today's design taking out the cell only stops the board.
+
+---
+
+## 3. Invariants
+
+Every rule below serves one of these.
+
+- **I1. One message per leaf.** The board opens one-time values at a leaf at most once, for one message and one codeword. This covers every kind of signature. One reused leaf may let anyone forge any message of that key.
+- **I2. Record first.** Before any one-time value is computed for a signature, the board's own flash says that the leaf is used and names the message. Nothing outside the board can write or lower that record.
+  - Two checks compute whole one-time keys with no message and so without a record: the check of one leaf at import (5.2), and the rebuild of a lost part of the public tree (section 11). Only public values come out of them. Both need an admin order. I2 doesn't cover a fault or a power trace during those two.
+- **I3. Floors only rise.** An import or a recovery never starts a key below a point that an attacker could have lowered.
+- **I4. Safe duties only.** The board computes the signing root from the parsed message. It refuses slashable messages, other networks, duties before the switch to leanXMSS, and registrations without an admin order.
+- **I5. Secrets stay inside.** `S`, `prf` and `V` exist in the clear only on the board, during one operation, and are then wiped. A one-time value leaves only as part of a signature the board has verified.
+
+---
+
+## 4. The board
+
+### 4.1 What the design needs, and what this chip gives
+
+The left column holds for any chip. The right column, and with it 4.2, 4.3, the sizes, registers and flash life in 6.5, and every speed and time given for the board, are for the prototype's STM32U585.
+
+"By the manual" means ST's RM0456 Rev 7 and DS13086 Rev 10. We have read it there and not tested it on silicon.
+
+| The design needs | The STM32U585 gives |
 |---|---|
-| The key does not leave the device: it is imported once, the device seals it with its own key and gives out only the ciphertext; there is no export command; inside the device the key lives only in RAM (SRAM2), wrapped, and is opened for one signature; loss of power or of the session with its host wipes it | FR-20, 30–33, 36–41, 55, 57, 58, 27, 63, 100, NFR-22 |
-| The device itself computes what it signs; it never signs a ready-made hash, not through any adapter | FR-4, FR-6, FR-47 |
-| The slashing-protection floor lives in the device, only rises, and is written to flash before the signature is released; the host's database is the second line | FR-9, 10, 37, 66, 8 |
-| Dangerous messages are not signed at all: exit, deposit and change of withdrawal credentials are always rejected | FR-56, FR-6 |
-| Widening operations happen only by the operator's will: M-of-N, a strict counter, a delay that survives a reboot; narrowing ones take a single key | FR-11…16 |
-| Debug and memory read-out are locked in hardware | NFR-17, NFR-19 |
-| The key is handed out only to a board with an identity, over a session of the pinned rack host and from the rack's address, while the key is not revoked; a tampered board zeroes its identity key by itself | FR-96, FR-43a, FR-97–99 |
-| A compromised host gets neither the key nor a slashable signature | NFR-5, §11 |
+| Flash that only our firmware writes, with error detection and enough erase cycles for the log of 6.5 | two banks, 8 KB pages, 16-byte words with ECC. By the manual 100 000 erase cycles on up to 32 pages per bank, 10 000 elsewhere |
+| A sealing key that is unique to each device and that software can't read. Any way to erase or roll back the flash from outside our firmware must destroy or change it | the SAES engine with the chip's hardware key. By the manual that key is **the same on every chip** at readout protection level 0, and nothing we read says that going back from level 1 to 0 changes its secret. So we rely on sealing only at level 2 |
+| A permanent lock | readout protection level 2 with no unlock key set. By the manual there is no way back |
+| Only firmware signed by us runs, and never an older version | our own boot stage (section 9) [paper] |
+| A rollback counter outside the flash. It keeps its value without USB power, only our firmware can step it, and nothing can set it or step it back. If it is ever reset, it must land below 2 | the 32-bit monotonic counter `TAMP_COUNT1R`. Only upward, one step per write. It lives on the coin cell when USB power is off |
+| A crystal clock the host can't speed up, at most 100 ppm fast | the 25 MHz crystal. It measures uptime, not the time of day |
+| A random source | the chip's generator. Its settings and tests are [paper] |
 
-**Priority: failure happens more often than theft.** The failure path is automatic: the board restarts, gets the key again and works (FR-96). Revocation is a human action in the key server (FR-59); the only automatic revocations are a tampered board (FR-97) and a failed lock check at power-on (FR-115). Any missing board raises an alert (FR-62).
+### 4.2 The coin cell [paper]
 
-## 1. Purpose and parts
+The counter resets to 0 when USB power and the cell are both gone. A board can't tell that from somebody putting back old flash contents, so it stops.
 
-**Purpose.** A remote signer for Ethereum validators. The validator key exists in the clear only in the operator's stored key (offline) and, for the time of one signature, inside a small device (the "dongle", the "board"). A compromise of the host yields neither the key nor a slashable signature. Standard validator clients work unchanged.
+**The rule: a board whose cell ran out while the power was off is finished with its old life.** You replace the cell and initialise the board anew: a wipe, new board keys, a new certificate. There is no reduced mode without the cell.
 
-**Components.**
-1. **The board (dongle)** — firmware on the shared core `eth-hw-signer-core`: request parsing, signing root, slashing-protection rules, key handling, BLS signing.
-2. **Host service** — on the operator's machine in the rack (the "rack host"), untrusted: API for clients, queue, EIP-3076 database, forwarding of commands and alerts.
-3. **Admin tool** (`eth-hw-signer-admin`), offline: import, M-of-N commands, device registry.
-4. **Key server** — a thin service `ks` in front of a Vault store (the key server specification, key-server-v1). Vault holds the "key → holder(s)" map, the ciphertexts, the log and people's access; `ks` is Vault's only machine client for data (the snapshot job has a separate snapshot-only token, key-server-v1) and checks signatures: the board's answer to a challenge (FR-55), M-of-N (FR-105), the load acknowledgement (FR-102) and the retirement record (FR-101). Hosts talk only to `ks`; they have no Vault token. It is contacted at load (FR-96), when the ciphertext is handed over after import (FR-57), and with M-of-N commands. The anchor is the board's own checks; `ks` is a second, independent place of checking, not a replacement.
-5. **Watcher** (`eth-hw-signer-watch`) on a second machine: alert, checking the floors against the chain (FR-14, FR-82).
-6. **CLUSTER, in addition:** the service — a machine at a third site with an arbiter dongle (a board without the right to sign, FR-72) and the store behind it (FR-110, FR-111); sources of signed time (FR-76).
+- **What it costs today:** the wipe erases the board's keys. Its 10 active keys go on from the sleeping copies on the partner board after about 60 to 90 days of silence (10.2). The partner's 10 keys keep signing but have lost their sleeping copies. If both boards of a pair stop this way, all 20 keys are lost. Whether a board may keep its keys through this is **under review**.
 
-**Audience.** CSM solo operators (1–10 validators) → operators with a farm of boards in a rack.
+**Planned replacement, before the cell is empty.** By the manual and the board's schematic, the counter runs from USB power while that is on, so changing the cell under power keeps the counter.
+1. Measure the cell at the `VB` pin, with USB power on.
+2. At 2.7 V or more, move the cable from the host to a plain USB charger, so that a hostile host can't cut the power halfway. Moving the cable relies on the old cell. Below 2.7 V leave the cable where it is. A power cut while the cell is out means a new initialisation.
+3. Change the cell. Measure again at the pins `VB` and `GND`, not on the cell, which also shows a bad contact.
+4. Cut USB power for a minute, restore it, and check the board's state by a signed request (10.1). The host could lie about it.
 
-**Neighbouring project.** `lidofinance/tee-signer` signs inside a cloud trusted execution environment; eth-hw-signer is its hardware counterpart without the cloud, for home and small operators; the same EIP-3076 discipline and the same Web3Signer interface.
+**The board can't warn you.** On this board the chip sees the supply behind a diode, not the cell. So measure once a year and replace by date, every three years. Never change both boards of a pair on the same day: do the second after the first has passed step 4. Use cells of different batches.
 
-## 2. Tiers, hardware, placement
+**A chip erratum.** ST's ES0499 (2.2.9, 2.2.10) says that a supply that sags to between 0.1 and 0.7 V and comes back may skip the reset and leave unpredictable values in the counter and the registers beside it. The finished firmware has to turn on the chip's monitor for that supply (`MONEN`), keep a checksum of those registers, and reset that whole area when a board is initialised anew. Where in the steps of a wipe (6.6) that reset goes is open. The test firmware does none of this yet.
 
-### 2.1 Two tiers, one firmware
-| | Farm tier (grant) | Consumer tier (future, outside the grant) |
-|---|---|---|
-| Hardware | bare board on a chip from §2.2, locked by us; no buttons and no screen | Trezor Safe 3 (only the T3B1, on STM32U5) and Safe 5, our firmware |
-| Boot | our secure boot and our release key | vendor bootloader, a click at every boot |
-| Core, protocol, rules | shared | shared |
+### 4.3 Locking [paper]
 
-Why not ready-made secure hardware (HSM, KMS, Ledger, Knox, etc.): none of them does BLS12-381, the signing root on the device and the slashing boundary in hardware all at once.
+A board that will hold a mainnet key is provisioned only after it is locked. The order:
+1. erase the whole flash;
+2. reset the backup area, so the counter reads 0;
+3. write the boot stage and the release, and set the option bytes: boot address, no bank swap, write protection for the boot stage, no unlock key. TrustZone can be turned on only here; whether we do is open;
+4. go to level 1, provision with a throw-away admin key, and make one real update;
+5. clear the write protection, go back to level 0, which erases the chip, and repeat steps 1 to 3, so that nothing of the trial stays. Only in this second pass are the write protection and, with TrustZone, the boot address locked;
+6. read back the whole flash and every option byte, and compare them with the release;
+7. set readout protection level 2. **This can't be undone by anyone;**
+8. fit the cell;
+9. provision;
+10. unplug for a minute and check.
 
-### 2.2 Farm-tier chip — *PRELIMINARY*
-**NFR-17.** The chip must have everything listed; otherwise it is allowed only as an explicitly named "weakened tier".
-1. A hardware KEK that the program uses but cannot read, and whose value depends on the protection state: on ST, SAES with DHUK (RM0456 §50).
-2. TrustZone: secure and non-secure halves of the firmware (FR-42).
-3. Secure boot and locking of debug and read-out under our control: **TZEN = 1; RDP 2 with no OEM2 key provisioned** (with OEM2LOCK = 1, a key-based regression RDP2→RDP1 is possible, RM0456 §7.6); **BOOT_LOCK = 1** and the boot addresses of the non-secure half pointing to the check stub (FR-115); **SRAM_RST = 0, SRAM2_RST = 0** — hardware SRAM erase on every reset (FR-115).
-4. Hardware RNG; 32×32→64 multiplication in one instruction.
-5. At every power-on the secure first stage first checks the lock option bytes (FR-115), then, before passing to the non-secure image, configures TAMP: enabling, a confirmed erase mode (TAMPxNOER = 0, ITAMPxNOER = 0) for the external and internal inputs.
+Steps 1 and 2 matter because raising the level erases nothing: old records or an old count would stop the locked board for good. Everything up to step 6 is rehearsed on a board that stays unlocked.
 
-| Chip | Status | Why |
-|---|---|---|
-| **STM32U5 with SAES: only U545 / U585 / U5Ax / U5Gx** | default (*OPEN* — final after the M0 benchmark) | hardware KEK, TrustZone, ~160 MHz; SRAM2 64 KB on the U585 (DS13086 p. 28). The U575, without SAES, does not qualify |
-| STM32N6 (Cortex-M55) | fast option | the same SAES/DHUK and TrustZone; no built-in flash (to be confirmed against the datasheet) |
-| RP2350 (A4+) | weakened tier (L-41) | no hardware KEK; the secret in OTP is read by the secure part |
-| STM32H7R/S, i.MX RT, ESP32, Cortex-M0+, CH32V | rejected | no TrustZone / secure-boot bypass / weak boot |
+**Unlocked boards are for test networks.** The firmware records the level at which it was provisioned, and its certificate names it. A board running at another level than its record says freezes. An unlocked board refuses keys whose network is mainnet, and the offline tool and other boards refuse to send it one.
 
-### 2.3 Placement and power
-- Solo — at home next to the node; operator — in the same rack as the host, through a separately powered USB hub. The cloud does not fit; USB over the network is not recommended.
-- **NFR-14.** A lockable rack or cabinet, a rack tamper sensor and an alert when any board is disconnected — a requirement, not advice. The rack's sensor raises an alert (FR-14); the operator revokes (FR-59); the sensor has no key and no automatic path.
-- **NFR-22. There is no battery in the dongle.** *PRELIMINARY* (chip behaviour per the RM, not tested on hardware). VBAT is connected to VDD (ST recommendation, RM0456 §10.4.7); every power-on is a backup-domain reset: TAMP, the backup registers, BKPSRAM and SRAM2 are cleared (§11.3.3). Between power-off and power-on the board senses nothing. Only flash survives power-off: the firmware; the configuration (public data: the pinned keys of the host, the admins and the key server, the network, the policy); the key list (FR-55); the retirement record and the stop flag (FR-101); the command counters and the delay countdown (FR-12, FR-13); CLUSTER — the recorded votes (FR-67); **the identity key** (FR-98); **the slashing-protection floors** in the SECWM secure area. Nothing that security relies on lives in the backup domain (including a monotonic counter against flash rollback, if there is one — L-57). Validator key material does **not** survive power-off. We do not trust the board's clock while it is powered down.
-- **NFR-23. Power hold-up.** Our own board holds VDD for at least 1 ms after power is lost (identity-key zeroing ≈0.25 ms + interrupt latency, FR-97). On the Trezor T3B1 it cannot be added — the residual is accepted (L-66).
-- **Network and DDoS.** The key server, the arbiter and the host service's API have no public address; links between sites and to the arbiter are private; time sources are in different networks; request rate limiting. DDoS hits only availability. Several arbiters only after a simulation run.
-- **Powering boards from the hub.** Through uhubctl the host can power one board off and on: recovering a hung board, and testing the erase on power loss. A compromised host gains nothing from this beyond stopping and restarting. *PRELIMINARY*: not a tool for precise faults, not measured (technical question, *OPEN*).
-## 3. Modes, scope and project
+---
 
-### 3.1 Two modes, both versions at once
-All milestones run in parallel; both versions are released at once. Both modes are in the scope of M1; development and acceptance run in parallel.
-- **SOLO: single.** One board holds the key; there is no hot standby; the board does not use time (FR-95). A board or site failure means downtime; the key moves to another board only by Rule 7 (FR-101), otherwise exit (FR-80).
-- **CLUSTER: distributed.** The key is permanently loaded in two boards at two sites (the pair); the board that has two of the three votes for the lease term signs (FR-64); the third vote is the arbiter, a dongle in the service machine (FR-72). The board itself checks the signed external time (FR-76). A site failure means a takeover by lease (FR-70), with no human. Only the lease needs signed time.
-- **What is common:** §4. **What is SOLO only:** §5. **What is CLUSTER only:** §6.
+## 5. Keys
 
-### 3.2 Budget and hardware
-As in the grant application (Lido forum, thread 12227): **$40,000**.
+### 5.1 What a key and a board consist of
 
-| Item | Amount |
+**Each key has:**
+- the seed `S` (32 random bytes), from which the public key (40 bytes: `P` and the tree's root) and `prf` follow;
+- its size `b`: the key has leaves `0` to `2^b − 1`, with 21 ≤ b ≤ 32;
+- its **leaf range** `[lo, hi)`: the only duty leaves this copy may use;
+- the VRF seed `V`, independent of `S`, and its public root;
+- its network: `genesis_validators_root`, chain id and genesis time, sealed at import and never changed;
+- a rate allowance (6.4).
+
+`S`, `prf` and `V` are sealed as three separate items, so an operation opens only the one it needs.
+
+**Each board has:**
+- **The admin public key,** set when the board is provisioned. Everything that changes settings or moves keys needs the admin's signature. Proposed scheme: ML-DSA-65.
+- **Its own identity key and transport key** (X-Wing, a post-quantum hybrid), made on the board and certified by the admin key at the same sitting. X-Wing is the transport key's scheme; for the identity key we propose ML-DSA-65.
+- **The fork schedule:** an append-only list of `(epoch, fork version, slot length, slots per epoch, switches to leanXMSS or not)`. Entries come only from the admin. The board refuses an entry whose version it already has, whose epoch isn't above all others, or that doesn't carry the hash of every entry before it. It also refuses a second entry that switches to leanXMSS. An entry is never changed or removed. An epoch must last at least 96 s. The domain of a message comes from this schedule at the message's own epoch, never from the request. The operator enters a fork only when its date is fixed in released clients.
+- **Up to 20 keys** in any state, and up to 64 tombstones (5.3).
+
+**Admin orders.** Each order names the board, a number the board issued (a **nonce**), and the time the operator signed it.
+- Nonces are 256 random bits, live in RAM only, at most 32 at a time, and work once. A restart cancels them all. A nonce issued for a handover is good only for that, and any arrival of a key on the board cancels those.
+- **The time rule.** The board keeps in RAM the signing time of the last order it took. It refuses an order signed earlier; an equal time passes. A refusal uses up nothing. So once a later order has been taken, a withheld older one is dead. If the host delivers nothing newer, only a restart ends the old order.
+- The offline tool signs every order with a later time than the one before, for any board. Only the orders of one key-making sitting share a time.
+- **A refusal proves nothing.** Replies to orders come through the host and aren't signed. Before the tool signs the next order for a key it reads the board's state from a signed request (10.1).
+
+### 5.2 Checks at every key's arrival
+
+- 21 ≤ b ≤ 32, checked before any hashing.
+- `P`, computed again from `S` and `b`, must match. The root is checked with one leaf: the board computes that leaf from `S` and climbs to the root by a path the host supplies.
+- `2^20 ≤ lo < hi ≤ 2^b`.
+- The board can't see whether the same seed is used elsewhere. That is the offline tool's job.
+
+### 5.3 Making keys offline [paper]
+
+**Keys are made on a computer that stays offline.** Our tool draws `S` and `V`, builds both trees, and encrypts the key twice: for the board that will sign, and for the board that will hold the sleeping copy. It checks each board's certificate first. After the sitting it deletes the secrets, so no copy exists outside the boards. That last point is a claim about our tool; no board can check it. Making a key on the chip itself would take about 11 days, so we don't.
+
+**Leaf ranges.** Each copy of a key gets a range of its own, so two copies never share a duty leaf, even if both sign by mistake. With b = 23 a key has 8 388 608 leaves:
+
+| Leaves | For |
 |---|---|
-| Development (M1–M2) | $23,866 |
-| Support and maintenance for 2 years, including the arbiter server (~$5–10 per month) | $9,200 |
-| Hardware: two nodes ($5,618.52); 10 STM32U585 Discovery kits ($896.30); one Trezor Safe 7 for comparison ($179); two USB hubs with switchable ports (~$180); one USB charger ($59.99) | $6,934 |
-| **Total** | **$40,000** |
+| `0` to `31 743` | registration (5.4) |
+| up to `2^20` | not used |
+| `2^20 + i · 2 446 677`, each 2 446 676 long, `i` = 0, 1, 2 | the working board; its sleeping copy; an optional second sleeping copy on a third board |
 
-Payment follows the RFP 25/50/25 schedule: $10,000 on approval, $20,000 at the 30-day milestone on Hoodi, $10,000 in eight quarterly payments over the 2 years of support, each against the published SLA. M0 is at our own expense.
+One range lasts about 9.9 years at the full rate cap, and half of that if a fork halves the epoch. The size and the range rule are **under review** (section 13): the same ERC-8570 draft that we follow for registrations ties duty leaves to epochs, and a mainnet key of this size would then end in 2027.
 
-**Hosting.** Two sites with independent power and providers; at each, a node, its 5 boards and a hub; the applicant hosts them, outside the budget; no UPS is needed. Two circles of people have physical access to the boards (L-53). Each node is sized for a full mainnet node; during the grant it runs Hoodi.
+**Rules of the tool.** A range is given to one copy, once. A "new key" order is signed once per key, ever. Either may be repeated only for the same board, after the first order has provably ended without effect.
 
-**Capacity.** Goal: ~1,000 validators on 10 boards, ~100 keys per board; a goal, not a measurement (NFR-2). In CLUSTER, after a site failure, ~1,000 keys are served by 5 boards at ~200 each; this may not fit in the attestation window (NFR-2).
+**The import on the board.** One commit, written last and read back before the key can be used: the sealed items, the key's first record, its ceiling, and a tombstone.
 
-### 3.3 Project decisions (in force)
-- **Hoodi and mainnet.** M2 acceptance: at least 100 validators on physical boards on Hoodi; we ask Lido NOM for the stake; the rest, up to ~1,000, on a local devnet. Mainnet is not in the grant.
-- **Support: 2 years** from the first release, $9,200.
-- **Backup maintainer:** a team applying to the same RFP with its own design (eth-dvt-signer); mutual review of releases and audit of the signing path; its own release-signing key; a practice release once a quarter; nobody pays any money. None of this process exists yet.
-- **Audit.** A peer audit by a friendly team (the backup maintainer) is a condition: until it is done, we do not recommend mainnet; it is not independent (L-24).
-- **DVT compatibility by design.** A DVT key share is one more BLS key; Obol via adapter No. 0; SSV requires an import bridge (outside the grant). We will check this on Hoodi. DVT is not a second copy of the key and not a replacement for CLUSTER.
-- **Consultant.** Chainnodes' founder advises on validator operations.
-- **What is public.** Code with tests, README, runbooks, the device protocol and API, this specification, the M0 report, the SLA.
-- **The theft and alert runbook is a documentation requirement:** on a plausible theft, revocation and exit are started in parallel; the key is not brought up again; do not confuse "command sent" with "confirmed"; never bypass the fences and never re-pin at a request that came from outside.
-- **Outside the grant:** an independent audit of the core; the host service in a TEE; integration tests with live DVT; the consumer tier; adapters beyond No. 0 (§9.2). Which parts of the farm tier fit in the grant (our own bootloader, locking tools) is *OPEN* (§13).
+**Where a key starts.** A sleeping copy that is started, by a recovery or a handover, starts at the `lo` of its own range. If this board's tombstone names a leaf above that `lo` and not above `hi`, it starts there instead. Any other arrival starts at the highest of: its range's `lo`, the leaf named in the handover, and the leaf in this board's tombstone if it lies between `lo` and `hi`, `hi` included. The board refuses an arrival whose start isn't below `hi`, or whose range overlaps that of a sleeping copy of the same key on this board.
 
-## 4. Rules common to both modes
+**Tombstones.** The board keeps a short record of every key it has held: the hash of the public key, the last floors, and `s_in`, the number of the commit by which the key last arrived. They survive a wipe. A new-key import of a key with a tombstone is refused. `s_in` identifies one **stay** of the key on the board; orders name it, so an old order can't hit a later stay.
 
-### 4.1 Signing core
-- **Rule 1.** The board itself parses the typed request and itself computes the signing root (FR-6). The per-key floor is committed before the signature is released (FR-9, FR-37, FR-66). A failure in the middle of a write counts as a signature.
-- **Rule 3. Flash is the truth at boot.** After any power-on the board takes its floors from its flash bound (FR-66); after an unclean boot, everything up to the bound counts as signed (`after_power_loss()`). There is no raising of floors "just in case" at power-on (a host that reboots the board would cause downtime, and during non-finality, longer downtime).
-- **Rule 9. Where floors come from.** On any move of a key to another board, the floors are taken only from the retirement record (FR-101) or, in CLUSTER, from the start-of-run rule (FR-70). **Never** from the host's database, an EIP-3076 history or a status from the host (floors taken from the host's history allowed a surround: a compromised host makes the old board sign X and hides it; the new board then signs an attestation that surrounds X).
+**Receipts.** After every import, sleeping copy, handover and recovery the board signs a receipt with the key's state, range, floors, ceiling and `s_in`, and the hash of the order that caused it.
 
-### 4.2 Loading a key
-- **FR-55. Start-up** (one requirement in two parts: the identity-key challenge and the key list in flash). At power-on and after a lost session: the key server issues a challenge → the board signs with its identity key "I am device such-and-such, challenge such-and-such" → the server checks the signature against the registry and the conditions of FR-96 → hands out the ciphertext → the board checks the ciphertext's BLS public key against the **key list in flash**; not in the list → refusal "I do not know this key", the ciphertext is not unwrapped → unwraps it into SRAM2 (FR-36, FR-100) → signs. A key enters the list only by import (FR-57) or by a move with a record (FR-101), and leaves it only by a delete command (FR-43). The board has no network: the host relays the challenge and the answer. The ciphertext is not stored on the host's disk. **With its identity key the board signs only messages from a closed list, each with its own purpose label:** the answer to the load challenge (FR-55); the load acknowledgement (FR-102); the retirement record (FR-101); the store record at import (ehs-record-v1, FR-57); the status for the watcher (FR-82) and the status at initialisation for the registry (FR-46); in CLUSTER, the lease vote (FR-79) and the revocation acknowledgement (FR-75). Arbitrary bytes from the host: never.
-- **FR-96. Key hand-out rule (if the key is not revoked, it is handed out).** The key server hands the ciphertext to the board if all of the following hold at once: (1) the board passed the identity-key challenge (FR-55); (2) it has a session with the pinned rack host whose key the board pins (FR-7, FR-27); this is the "unlock key of the dongle from the host"; (3) the request came from the rack's allowed address (FR-43a); (4) the board is the key's holder per the server's map (SOLO: the only one; CLUSTER: one of the pair); (5) the key and the board are not revoked and not on hold (FR-59); (6) CLUSTER only: the heartbeat gap is no more than 15 min (FR-110). Nothing else: no M-of-N after power loss, no re-attestation; every load already proves identity (the FR-107 token is issued but not required, FR-108); in SOLO there is also no heartbeat with a window by the server's clock.
-- **FR-43a. Rack address.** The key server answers the board's challenge and hands out its ciphertext only to requests from the allowed source address of this board's host; any other address: refusal and an alert (FR-14). The address list is server configuration, changed by the key server administrator.
-- **FR-104. Refused load.** A board that was not handed its key (hold, revocation, any refusal) writes an error to its log ("the store answered X instead of the key"), **without an alert**, and keeps waiting and repeating the request. There is no terminal state; the board does not change its state because of a refusal.
-- **FR-27. The key lives only inside a session with its host.** The board wipes the keys from RAM on loss of USB power and on loss of the authenticated session with the pinned host service; they can be brought back only anew, through FR-55. Every wipe raises an alert (FR-62). *Default:* the session is Noise with the host's static key; heartbeat 10 s; zeroing if there is no authenticated message for longer than 20 s by the board's counter, if the session is broken, or if a handshake with a different key is started. Only key material is wiped; floors, roles and configuration remain. A restart of the host service also wipes the keys.
-- **FR-63. Instant zeroing on hot unplug.** The board zeroes the keys immediately on any event: USB bus reset, disconnect, suspend, VBUS drop (hardware interrupt, its handler runs first). This is bypassed by switching the lines without a bus reset; then FR-27 stops it, within 20 s. *PRELIMINARY*: which events the chip sees (technical question, *OPEN*).
-### 4.3 Theft: layers
-**Layers against theft:** the board's identity key (FR-55); a session with the pinned rack host and its unlock key (FR-7, FR-27); the rack's address (FR-43a); revocation and hold (FR-59); self-revocation on tamper (FR-97). Honestly: in practice this is "the board plus control over the rack host", and only until revocation; the window = the time from the alert to revocation by a human (L-67); the goal is no longer than X = 12 h (NFR-25). Therefore the alert path to the admins is a requirement (FR-14, FR-62).
+### 5.4 Registration, and the time before the switch
 
-### 4.4 Opening the board
-- **FR-97. Tamper = the board revokes itself** — *PRELIMINARY*. On a confirmed tamper, the secure handler **zeroes the identity key in place**: it overwrites the key's 128-bit words in flash with zeros (RM0456 §7.3.7; 118 µs per word, DS13086 Table 88; the key is 2 words). It never erases the page; only re-initialisation erases it. At the same time the chip erases SRAM2, with the validator keys, in hardware (FR-100). After that the board fails FR-55, and the key server simply does not answer it: **there is no tamper message over the network, there is nothing to forge**, denial of service by a false "tamper" is impossible, and the server's unavailability does not matter. Floors, firmware and configuration remain. A zeroed word, a half-zeroed key, or a key that fails the integrity check at unwrapping = "opened": at boot the board finishes zeroing the key and no longer authenticates. There is no separate mark: the zeroed word is the mark. **Zeroing write failure:** the handler reads each word back; if it is not zero, it retries; if after the retries no word is zeroed, the board stays halted (the identity key is not unwrapped, the board signs nothing) until power loss, and writes the reason to flash if it can; the residual is L-66. The operator then revokes the device (FR-59) to burn the ciphertexts (FR-80). A new life for the board is only re-initialisation with a new identity (FR-46, FR-57).
-- **FR-98. Storing the identity key.** A random key (the chip's RNG), wrapped by a KEK from DHUK, on a **separate secure flash page in the SECWM area** that it shares with nothing. A key derived only from DHUK must not be used: it cannot be destroyed (an inference from how the KEK works, not a quote from the RM). The identity-key page is not in any write-protection (WRP) area: WRP does not depend on TrustZone, and under it the FR-115 stub could not zero the key; this is checked by the linker map (FR-100).
-- **FR-99. Tamper sensor** — *PRELIMINARY*. The case holds a sensor, potted into the case, that is destroyed when the case is opened.
-- **FR-115. Lock check at every power-on** — *PRELIMINARY* (per RM0456 Rev 7 and WOOT 2017; toward the requirement to hold out against a lab for some time in order to revoke the keys, NFR-25). At every power-on, before any access to the identity key, the board reads the option bytes: RDP = 0xCC (level 2), TZEN = 1, BOOT_LOCK = 1, SRAM_RST = 0, SRAM2_RST = 0. Any other value → the identity key is zeroed the same way as in FR-97 (zeros over its 128-bit words, the write is verified; a write failure is handled as in FR-97, L-66), and the board halts. **Who checks.** At TZEN = 1 the chip boots from SECBOOTADD0 (with BOOT_LOCK = 1, always), and the check is made, **as its first action, by the secure first stage** (NFR-17 item 5) that SECBOOTADD0 points to; this catches a lowering of RDP alone with TZEN and BOOT_LOCK intact. The target is a persistent lowering of RDP (a bit error in the option bytes, as on the F0 in WOOT 2017): level 2 is the single byte value 0xCC, and one flipped bit gives level 1. **Boot at TZEN = 0.** BOOT_LOCK applies only at TZEN = 1 (RM0456), and TZEN sits in the same FLASH_OPTR word as RDP. At TZEN = 0 the chip boots from NSBOOTADD0 or NSBOOTADD1 (RM0456 Table 25). Therefore, at locking (FR-46), **both** addresses NSBOOTADD0 and NSBOOTADD1 point to the **check stub**: small code that does not depend on TrustZone, inside the area allowed at RDP ≥ 0.5 (otherwise the address is replaced by the default, RM0456); NSWBOOT0 = 0 and NBOOT0 = 1, so the BOOT0 pin has no effect. The stub runs only at TZEN = 0: at TZEN = 1, reset goes only to SECBOOTADD0 or (at BOOT_LOCK = 0) to RSS, and there are no NSBOOTADD addresses in this mode (RM0456 Table 26; to be checked on the bench, technical question, *OPEN*). So the stub has one action: it programs zeros into the same identity-key words through the flash registers of the non-secure half (at TZEN = 0 the SECWM layout does not apply), verifies the write, then zeroes all SRAM (SRAM1, SRAM2, SRAM3 — a safeguard in case the same fault removed SRAM_RST/SRAM2_RST) and halts. BOOT_LOCK can be cleared only at RDP 0 (RM0456), that is, only through an RDP regression with mass erase, which destroys the key anyway. **Hardware SRAM erase at reset** (RM0456, FLASH_OPTR): at locking (FR-46), SRAM_RST = 0 (a system reset erases all SRAM except SRAM2 and BKPSRAM) and SRAM2_RST = 0 (SRAM2 is erased). A lowering of protection takes effect only at an option-byte load, and that comes with a reset (OBL_LAUNCH or power-on), so SRAM is erased before the stub runs (relative to debug attach: the bench, below). Both bits sit in the same FLASH_OPTR word as RDP and TZEN: a fault that corrupts this word may remove them too. So this is a layer **under** FR-100 and the stub, not a replacement for them, and the honest claim remains "two faults to the key" (L-70). When the erase ends relative to the option-byte load and to debug attach was not found in RM0456: the bench (technical question, *OPEN*). Cost: every system reset costs as much as a power loss — the exact floors in RAM (FR-66) are lost, and the board proceeds from the flash bound (up to 10 epochs of missed duties, L-15); the FR-106 (c) bid is lost, and that slot's envelope is refused (a missed duty, not slashing); the log in RAM is lost. Keys are handed out again (FR-27, FR-96); floors, the vote log, the floor bound and the fence are in flash. A reset without power loss is rare (watchdog, firmware failure); the cost is accepted for the sake of the erase.
-- Residuals: bypassing the sensor without power (L-65), a power cut during zeroing (L-66), voltage and clock glitches (L-68), a fault at option-byte load that bypasses FR-115 (L-70). Everything about FR-115 is per RM0456, not tested on the U5 (technical question, *OPEN*).
+Before the switch to leanXMSS the board imports keys, signs each key's registration, gives out public data, and refuses every duty. With no leanXMSS entry in its schedule it refuses them all.
 
-### 4.5 Memory
-- **FR-100. All secrets in RAM only in SRAM2** — *PRELIMINARY*, conditional on the measurement below (64 KB on the U585), in the secure part per GTZC: the wrapped-key store, the one-signature wrapping keys (FR-40), and the secure stack, including the working memory of blst, where the scalar is in the clear for the duration of a signature. SRAM1/SRAM3 hold no secrets — there is no fallback: at RDP 1 they are not in the region closed to debug (RM0456 Table 65, L-70), and the FR-115 check at TZEN = 1 zeroes the identity key, not SRAM1/3; the erase of SRAM1/3 by the stub and at reset is only a safeguard against a linker layout error. Rationale: a confirmed tamper erases SRAM2 in hardware, without firmware (RM0456 Table 644). Acceptance: a linker map check — no section with secrets outside SRAM2. **Measure and report:** the peak size of the secure stack and the size of the key store for the target number of keys; if they do not fit, the design is revised.
-- The other requirements for the key in memory are in §7.3.
-### 4.6 Admin commands (no buttons)
-- **FR-16.** The firmware does not wait for presses and does not react to buttons or the screen.
-- **FR-11. Widening operations — only M-of-N** (default 2 of 3), each key **in a hardware token**: loading a key onto a board the first time (FR-57), key reassignment (FR-105), changing the policy and the fee recipient (FR-22), re-pinning the rack host, changing the admin set, firmware update (FR-45), raising the jump limit (FR-23); CLUSTER — also re-pinning voters (FR-79). The host only passes such commands on.
-- **FR-12. Replay protection:** binding to the device and the network, a strictly increasing counter, the generation of the admin set.
-- **FR-13. Delay and narrowing.** A widening command executes after a delay that the board counts, and **the delay survives a reboot** (the countdown is stored in flash; a restart does not start it over — otherwise the host, by rebooting the board, could postpone any command forever). Any single admin key may cancel. **Narrowing** commands take one key and no delay; any host may deliver them: **freeze** (the board stops signing with all keys and answers with a refusal until an M-of-N command lifts it; the state is in flash), deleting a key (FR-43).
-- **FR-14. The alert** goes by two paths: from the host service and from an independent watcher that reads the status signed by the device itself. The watcher sees a pending command before it executes.
-- **FR-15.** Admin-key rotation by the current set; a separate recovery key with a long delay. A key cannot cancel a set change that excludes that key itself.
-- **FR-105. Real reassignment is signed by admin keys.** The key server changes the holder only on an M-of-N command, so that a compromised server cannot rewrite the history of holders. **One command, two checks:** the reassignment order is the same M-of-N "allow import" command (`AllowImport`) that the receiving board checks (FR-57); the key server checks its signatures against its own copy of the admin set. The key server has no signature of its own that the board would rely on (the board protocol specification, board-wire-v1). A new authorization for the same key and the same board is the same reassignment, not a new one: ONEPEND does not block it (so an expired authorization does not lock the key).
-### 4.7 Revocation, hold, theft, exit
-- **FR-59. Revocation and hold are actions of the key server administrator.** **Revocation:** the board's identity public key goes onto the blacklist, and its ciphertexts are deleted; irreversible; anyone with key server administrator rights does it, alone. **Hold:** a reversible ban on handing out the key (to one board, for one key, or for the whole fleet); it is an ordinary action of the key server administrator, with no special mechanism; a key server administrator also lifts it (the cost: a compromised key server administrator account can lift a hold, L-67). Revocation and hold take effect at the next key load (FR-96): they do not stop a running board that has lost neither power nor its session (L-58). Neither the host service, nor the watcher, nor the store itself revokes on an alert or a timer; the host service's account has no right to revoke. Every revocation and every hold is written to the store's log and raises an alert to the owner. **Revocation order** (key server specification key-server-v1): first the revocation mark, then deletion of the board's ciphertexts, then a repeated listing, which must be empty; the reverse order would leave a window in which a key load still finds the board not revoked. Burning a key (FR-80) follows the same order. **Irreversibility is not a convention:** on the event of the mark being written (the Vault log), the key server applies the revocation to its own state and writes **its own copy**, create-only; an administrator deleting the mark after that restores nothing. A mark without a copy (a lost event, a write failure) is healed at the next request, before the answer; if that fails, refusal and an alert. This executes a human's decision; it is not a revocation on an alert or a timer. Only a Vault administrator can lift a revocation, by deleting the key server's copy as well; this is in the log, with an alert, inside the store's domain (L-67). **Where ciphertexts live (NFR-25).** Only in the key server's store and in its snapshots and backups; the host, the import tool, the operator's workstation (it passes the ciphertext on during the transfer after import, FR-57) and the board pass the ciphertext on without keeping a copy (RAM only, no swap, no temporary files or dumps). Revocation deletes the ciphertexts from the live store, but not at once from snapshots; so snapshots are kept **under the same access as the live store** (the same administrators, the same encryption) and are retained **no longer than R** [DEFAULT: 7 days; set by the bench]. A daily job enforces the retention, with an alert on failure; the second path is the watcher: in its heartbeat to the owner (FR-62) it reads the age of the newest and of the oldest snapshot from the key server and raises an alert if the oldest is > R + 1 day or the newest is > 2 days (key server specification key-server-v1) (the watcher↔key server channel is closed, with a pinned certificate; the watcher specification is *OPEN*); this also catches a stopped timer. Excluding the ciphertexts from snapshots is not required: then losing the server would mean re-importing all keys from the offline copies (FR-57), and failure happens more often than theft (§0). The remainder is L-71.
-- **FR-62. Missing-board alert.** Disconnection from USB, no signed status for longer than the interval, an unexpected restart, or an automatic wipe (FR-27, FR-63) raises an alert by two paths (FR-14). The watcher itself sends the owner a regular "alive" signal; if the signal stops, that is an alert too. The alert does not distinguish failure from theft and revokes nothing; a human decides. Meanwhile a failure heals itself (FR-96).
-- **FR-80. Theft or doubt: exit, the key is burned.** In parallel: (1) revocation of the board in the store (FR-59), and this board's keys are marked "burned"; (2) exit: the pre-signed VOLUNTARY_EXIT (FR-61) or an EIP-7002 request; for a CSM operator, `Ejector.voluntaryEject(nodeOperatorId, keyIndices, refundRecipient)` (paid, through TriggerableWithdrawalsGateway; it may revert when protocol limits are exhausted); (3) this key is never loaded into any signer again. The exit must be **confirmed**: exit_epoch ≠ FAR_FUTURE; slashing is possible until withdrawable_epoch = exit_epoch + 256 epochs. Until then, not a single second signer with this key.
-- **FR-103. Exit of a young validator** (promised publicly: Lido forum, thread 12227). An exit and EIP-7002 requests are invalid before activation_epoch + SHARD_COMMITTEE_PERIOD (256 epochs); an early 7002 request is dropped silently; an exit is also rejected while partial withdrawals are pending. The exit watcher holds the pre-signed exit and any Ejector request until activation + 256, then submits and retries until exit_epoch is set. Limits: 16 exits per block, 16 7002 requests per payload.
-- **Rule 11. "Doubt" is a fact in hand:** the board was not found physically within T [DEFAULT: 24 h, 72 h for a remote site; 4 h if the test of the chip's monotonic counter does not pass]; the seal is broken or the on-site check failed; the board zeroed its key (FR-97); the watcher sees a signature that is not in the board's floors. Symptoms of the host do not count as doubt. T is a deadline, not a required wait: the exit can start earlier.
-- **Rule 10. The exit is complete** only when the watcher sees on chain that withdrawable_epoch has passed. After that the key lives nowhere; a new validator means a new key.
-- **NFR-24. Site condition.** Time to extract the key from a board on site > window = detection + the rest of the activation period (for a young validator) + exit queue + 256 epochs. The exit queue is not ours. The condition is computed for a young validator and a given queue length; there is no measured lower bound on the extraction time (technical question, *OPEN*). An estimate by analogy, not a measurement: a prepared lab needs ≤ 1 week per board with two faults or a laser (NFR-25; one fault, ≤ 1 day, gives only RDP 1, without the key); this may be less than the window until withdrawal, so for a board on site the condition rests on detection within minutes and on physical protection (NFR-14), not on the chip.
-- **NFR-25. A lab against revocation: a board carried off powered down.** A powered-down board holds no validator keys (NFR-22): a thief needs an extracted identity key or KEK **and** the handing out of a ciphertext, and revocation (FR-59) closes the handing out. Requirement: **T_extract > T_detect + T_decide + T_revoke.** T_decide + T_revoke ≤ X from the alert, **X = 12 h**, a target for key server administrators (FR-59, L-67). T_extract: there is no measured bound (technical questions, *OPEN*). Estimate by analogy (PSA JSADEN004; not measured on the U5): a prepared lab needs ≤ 1 day per board with one fault (within the scope of the U5's PSA L3 certificate, evaluated), ≤ 1 week with two faults or a laser (outside the scope, not evaluated); from scratch, weeks or months, but the preparation can be done in advance on bought chips, and only the time spent on one board races revocation. One lowering of RDP is not enough: at level 1 with TZEN = 1, the flash and SRAM2 cannot be read through debug (RM0456 §7.6.2), so a second fault is needed; level 1 with TZEN = 0 is also closed per the RM (Table 65, L-70), not tested on the U5 (technical question, *OPEN*). A persistent lowering of RDP burns the board's identity key at the next power-on (FR-115; not tested on the U5). Potting and the tamper sensor do not slow the lab down on a powered-down board; they only reveal the tamper at the next power-on (L-65). Bottom line: the race that decides is **two faults or a laser** (L-70; PSA class ≤ 1 week, not evaluated) against ≤ 12 h after the alert plus T_detect; one fault (≤ 1 day, evaluated) gives only RDP 1 and by design does not reach the key (L-70). The PSA numbers are evaluation classes, not measured lower bounds, so the numbers carry no margin in either direction: the condition is plausible, **but not proven** (technical questions, *OPEN*). **The condition holds only if copies of this board's ciphertext exist only where revocation reaches:** the live store and the snapshots under the FR-59 rule. Any other copy (a cache of the host or of the import tool, a backup outside the rule) puts the case back under NFR-24. A board carried off powered on, or attacked in place, falls under NFR-24 (exit), not this item: revocation does not stop it (L-58, L-53).
-- **A pre-signed exit (EIP-7044) is mandatory** for every key before the first duty signature: two offline copies, encrypted (domain CAPELLA_FORK_VERSION; fulu and gloas do not change it).
+**The proof of possession** of EIP-8483:
+`keccak256(domain ‖ chain_id ‖ bls_pubkey ‖ xmss_pubkey) ‖ 8 zero bytes`, where the domain is `keccak256("leanXMSS validator registration proof of possession v1")`.
+- It needs an admin order that names the key, its `s_in`, the chain id and the BLS public key. The board computes the message and the leaf itself, by ERC-8570, from leaves `0` to `31 743`.
+- The board does the search for this one signature itself: 7.4 s on average, 34 s or more in the slowest 1 %.
+- The leaf is spent when the order is committed. A restart loses the search, and the next try takes a new order and a new leaf. A key has four tries.
+- **The board has no clock.** It judges "before the switch" by the signing time of the last order it took. So an order signed before the switch and held back by the host can still be carried out after it. Such a proof uses a leaf no duty uses.
+- With no leanXMSS entry in the schedule a proof passes whatever its date, so the tool orders none once registrations can no longer be processed. If the switch is postponed after the entry was made, proofs still stop at the old date.
+- A copy woken by a recovery never signs a registration.
 
-### 4.8 Watcher and policy
-- **FR-82. The watcher checks the floors against the chain.** It polls the board's status with its own nonce (a stale answer is an alert), gets the exact floors and compares them with the head of the chain from its own node (not from the host). A floor ahead of the head by more than 2 epochs, or the flash bound ahead by more than 10 + 2 epochs (FR-66) → "signed ahead" alert; a signature by a board on hold or revoked → alert. The response is FR-80; "signed ahead" declares a host incident (FR-116).
-- **FR-22. The policy is a fixed table** (Rule 13); a user filter on top of it is FR-83. Fee recipient (set at import, changed only by FR-11): the board never signs a builder registration with a different recipient; in a block the recipient is checked only when the client sends the proof of the body (today, Nimbus); otherwise the block is signed on its header (L-2). Gas-limit range of the registration. Switches per message type. The policy only narrows: FR-9, FR-10, FR-56, FR-69 are not weakened by it; its hash is in the signed status.
-- **FR-83. Signing filter: classic BPF, set at initialisation.** On top of the built-in rules, the board signs only if the filter program accepts the parsed message. The filter checks **what** is being signed, and that the recipients (fee recipient, withdrawal address) are ours; what exactly to allow is configured by the user. The program reads not raw SSZ but the field table that the parser has already filled at fixed offsets for each message type (fields wider than 32 bits as normalized 32-bit words). **Set only at initialisation (FR-46)**; a change = re-initialisation; the program's hash is in the signed status. The filter only **narrows**: it runs after the built-in rules and FR-22 and can only add a refusal; slashing protection (FR-9, FR-10, FR-69, FR-70), the domain list (FR-56) and FR-6 are not weakened by it. Our own interpreter on the board (a few hundred lines), without a heap; not eBPF/rbpf (they need `alloc` in the secure world). **Check at initialisation:** jumps only forward and within the program, every path ends in a return, only allowed instructions (no indirect loads, no division by a register, no Linux ancillary loads), every offset inside the field table, a memory cell read only after it is written, the program bound to a message type, the length within cBPF's 8-bit offset; a program that fails the check is not set. So execution is bounded by the program length, and no step budget is needed. **A failure during execution** (division by zero, a computed offset outside the table) = refusal with a log entry. Limit: the filter sees only what the core has parsed; the fee recipient in a block only with the proof of the body (L-2, FR-106 (c)/(d)); withdrawal addresses appear only in messages that FR-56 always rejects.
-- **FR-23. Request limits and bad input** (Rule 14). One attestation per key per epoch; **jump limit**: refusal for a target or slot further than the configured distance from the current floor [DEFAULT: 225 epochs], and the operator raises the limit once, by a command, after a long downtime; windows for RANDAO and for selection proofs; a rate limit for signatures that are not slashable (sync committee, selection proof, registrations), so that a stolen running board does not accumulate traces (L-47/49). Bad input: a soft refusal with a code, a rate limit, an alert; **there is no key wipe on bad input**.
-- **FR-116. A host compromise is an incident; the board's keys are exited and replaced** (Lido forum, thread 12227, post 14, Zealynx). **Why:** there is one flash bound per board (FR-66); after an unclean power loss it is the floor of every key (FR-9, FR-10); and the jump limit (FR-23) acts per request, not per incident: in SOLO a compromised host moves the floor of one key arbitrarily far within seconds, and a single power cut carries this over to all of the board's keys (L-72); in CLUSTER the shift is bounded by trusted time ("now + W", §6.2), except when q sources lie (L-60). The policy below is for both modes. **Declaration:** the "signed ahead" alert (FR-82) or any other evidence of a host compromise. **Response:** a freeze of the board (a narrowing command, FR-13); every key of this board is **exited and replaced by a new one**: a host compromise does not mean the keys leaked, but the old keys are not resumed; the exit is outside the board, in both modes (FR-61: an EIP-7002 request or the pre-signed VOLUNTARY_EXIT; for a CSM operator, Ejector, FR-80), so the shifted floors do not hinder the exit; the host is rebuilt, and the host pinning is changed (re-pinning the host, FR-11, M-of-N). **Floors are never lowered, by anyone or anything** (not by the head of the chain, not by M-of-N, not by an EIP-3076 import): the host may hold signatures "signed ahead" that the board released, and a slashing proof needs no inclusion in the chain and does not go stale before withdrawable_epoch, so any lower floor is a double vote or a surround; after an unclean power loss the board does not know which key jumped. An operator who resumes the old keys anyway does so at their own risk; even then the board does not lower floors. **There is no limit on the rate of floor advance and no separate per-key floor record** (external logs cover this case): the response to a host compromise is this one, not those.
+**First the copy, then the proof.** The tool orders a proof only once both boards have signed receipts for the key.
 
-### 4.9 Moving a key to another board (planned)
-- **FR-101. Rule 7 in full.** A key moves to another board only with a **retirement record** (RetireRecord), signed by the old board with its identity key and written to flash **in one write together with the atomic stop** (the stop flag and the exact floors are one write; otherwise the board could sign once more after the floors are read → a pair). Order: stop → one atomic write "retired + all floors" → wipe RAM → signed release of the record (repeated from flash after a reboot) → the old board's identity key is destroyed only after the admin has confirmed that the record has been verified and stored twice. **How the key gets into the new board:** the old board's ciphertext is useless to the new one (FR-31), so the key enters the new board by **import** (FR-57, a ceremony on an offline machine from the operator's stored key) under an M-of-N authorization (FR-105), and the import lower bounds are exactly the floors of the retirement record, which the receiving board verifies itself; the store replaces the old board's ciphertext with the new one. Without a retirement record: exit (FR-80). There are no "blind" floors (8(b)). **Retirement is a narrowing command (FR-13):** one admin key, no delay, executed on submission; the record can be re-read at any time without an admin key, byte for byte the same. The record lists the floors **by BLS public key** (not by the board's cell index), and carries the network and the board identifier; destroying the identity key is a command that names this record's hash (board protocol specification board-wire-v1).
-- **The retirement record is checked in two places:** the key server (does not hand out the key to the new board without the record) **and** the receiving board (itself verifies the old holder's signature on the record and takes the floors from it). Both checks are requirements on the product.
-- **FR-102. One pending move per key (ONEPEND), in both modes.** The key server accepts no new reassignment of a key until the current holder has loaded the key and returned a **load acknowledgement** (LoadAck). The LoadAck is signed with the board's identity key under a purpose label and carries **the hash of the exact bytes of the LoadCmd it acknowledges, and the device identifier**; so the acknowledgement is bound to one command, without relying on board identifiers never repeating and without a counter. Consequence: a move is always exactly one record, from the board that actually held the key; **there is no counter n, no chain of records and no renounce refusal in either mode**. A LoadAck over the same command is deterministic and a repeat is harmless, so a lost acknowledgement does not lock the key. **Where the server accepts a LoadAck:** only during the transfer of the ciphertext (the LoadAck from the import response, key server specification key-server-v1); the LoadAcks of later loads go to the host, and the host discards them. A repeat is a repeated transfer: the same request gives the same answer. Cost: the target died before the load → exit. **The "load command" is the ehs-seal-v1 ciphertext issued to this board:** the LoadAck signs the SHA-256 of all its bytes and the device identifier (board protocol specification, board-wire-v1); the ciphertext is unique (a fresh DEK, bound to the board), so the LoadAck is bound to exactly one load command, this ciphertext. The board gives out the first LoadAck already at import, together with the ciphertext; every load of the same ciphertext gives out the same LoadAck.
-- **A failed retirement is visible.** An error writing the retirement record to flash (Err(FlashWrite)) is shown in the host's and the operator's interface, and the retirement can be repeated; the key goes to another board only with the retirement record in hand.
-- **A retired board never loads a key** (RETIRED). **The first assignment** has no previous holder (`from = None`) and is signed by an admin key (ADMIN0); an unsigned one is rejected. **The key server rejects a second first assignment** of the same key (KS0). **Every field on which a decision is made or from which floors are taken is signed** (NSIG). **A load without a record comes only from the board's own flash record in which the holder is the board itself** (SELF).
-- **The board's named guards:** (a) the stop flag is set at the moment of retirement and checked at signing and at load; (b) after an unclean boot the floor is taken from the flash bound.
-## 5. Single-board mode only (SOLO)
-- **FR-95 (SOLO). No time.** A single board does not use time at all: no clock, and no signed time at load. Effective floor = max(floors from the ciphertext, slashing-protection floors in flash); on a move, the exact floors from the retirement record (FR-101). The key server is never a time source.
-- **The far future.** The only protection is the jump limit (FR-23): one request moves the floor no further than 225 epochs; repeated requests move it further in steps (L-64). There is no "slot later than trusted time" refusal in SOLO.
-- **One key, one holder** (Rule 2). There is no standby, arbiter, lease or takeover.
-- **Board failure.** Board alive and in hand → Rule 7 (FR-101). Board dead and in hand → **exit** ("blind" floors 8(b) are off; enabling them is outside this version of the specification, only by a new decision after the hardware test of board identification and of the tamper sensor). Board not in hand, or any doubt → exit (FR-80).
-- **Site failure = downtime.** DVT on top of the signer is a separate product.
-- **No lease while running.** A stolen running board signs until the exit (L-58). There is no stateless ceiling; there is no scalar blinding.
-- **Software-model control set (SOLO):** RETIRED, ADMIN0, KS0, SELF, NSIG, R1 (RNS2, R1aB2), ONEPEND — one per guard (§12.3).
+**The proof doesn't cover the VRF root or the sweep threshold.** A wrong root in the registration would mean that the validator can never propose, and after registrations close nothing repairs it. So the request is built from the offline computer's data, never from the host's, and the operator compares the registration on chain with the offline copy, field by field, through a node that isn't the signer's host. A registration must be processed and final before registrations close, which is planned to happen ahead of the switch.
 
-## 6. Distributed mode only (CLUSTER)
-*The CLUSTER guards named in §12.3 each have a software-model control there, with its expected outcome; the T\* control (FR-75) is not yet defined. Hardware acceptance: §12.2.*
+**New validators after the switch: under review.** Current drafts (EIP-8394) ask a new validator to sign one more proof with its leanXMSS key. This design gives no proof after the switch, so keys have to be registered before it.
 
-### 6.1 Pair, votes, lease
-- **FR-64. Hot standby with a quorum that the device checks.** Each key lives in two boards, one per site; the key server holds two ciphertexts, one under the key of each board; both are holders on the server's map. Time is cut into lease terms [DEFAULT: term 2 epochs, margin 2–3 epochs]. For each term there are three voters: board A, board B and the arbiter. A board signs a block or an attestation only if it holds **any two of the three votes** for the term the slot falls in (its own and one more); it checks the second signature itself, with the keys of the other board and of the arbiter, pinned by an M-of-N command. Otherwise it refuses. "The host chooses, the device refuses": the host asks for votes; the device refuses below its floor and in a term without two votes.
-- **FR-67. The voter rule.** Each voter gives its vote to at most one holder per term and writes it to flash **before** answering; the term number in the record only grows. **Every vote record carries its own integrity check** (a CRC or the vote signature itself): ECC does not reliably catch a torn word, and FLASH_OPSR is empty after a power reset. A record that fails the check is treated as torn.
-- **FR-77. Vote horizon.** A vote for term t is given only if t ≤ term(lower bound of "now" + ε) + 1. There is no stock of votes given ahead; no time, no vote.
-- **FR-79. A vote names the holder's device key.** A vote is a signature with the voter's identity key over ("lease-vote-v1", network, voter, holder, term, holder's device key). A voter votes only for the device key pinned at it now; a board accepts a lease only if both votes name its own device key. Re-pinning is an M-of-N command under FR-12; it signs (network, target voter, holder site, new device key, counter — a separate one for each target voter); the counter only grows, and a replay of an old re-pinning is rejected; binding a new key takes the FR-13 delay, unpinning a key (it only removes a right) is immediate. A revoked device key goes onto a persistent blacklist at every voter. A board whose key has been re-pinned to another key becomes retired for good.
-- **FR-69. The attestation target is bound to the slot:** target.epoch == epoch(slot) and source.epoch ≤ target.epoch (without this: surround).
-- **FR-70. Start-of-run floor.** A board's contiguous run of terms begins at its first lease, after a gap, after a takeover and after a planned move. At the start of every run the board raises its floor to the start of its term (source and target no lower than the run's start epoch) and writes it to flash before the first signature (without this: a slashable pair). The same rule replaces the exchange of floors at a planned handover.
-- **FR-72. The arbiter is a board without the right to sign.** The same device and protocol: a locked chip, an identity key, votes in flash per FR-67, M-of-N commands. It holds no validator keys; it signs only votes, revocation acknowledgements (FR-75) and status. It is not a time source. **The arbiter is a dongle in the service machine** at a third site (neither A nor B); one dongle votes for all keys of this service. The service machine itself does not vote: a vote is only the dongle's signature. The dongle gets time itself, like every voter (FR-76: its own nonce, q signed answers, its own counter), and holds the FR-77 horizon by it; for the dongle the service machine is only a relay, and the machine's time is a hint. The machine can delay time (no time, no vote) but cannot shift it (L-60). A machine compromised only remotely can delay or withhold votes, but cannot make the dongle vote twice in a term (FR-67) [*PRELIMINARY* until the bench: software cut of USB power + torn record]. Physical access to the service machine is an attack on the dongle (§6.3, L-56).
-- **FR-74. The arbiter's key is set at initialisation** (FR-46) and is changed only by an M-of-N command with a delay.
-- **FR-71. Voter fence after power-on.** After any power-on, the arbiter and the voting boards do not vote for terms ≤ term(boot) + 1 and do not accept stored lease certificates for those terms (so a vote forgotten through a rollback cannot make two holders). Key floors are not raised at power-on (Rule 3). The fence applies **whatever the outcome of the vote-log read**: intact, torn record, ECC NMI during the read, page erased; an ECC NMI at boot does not put the boot into a loop: the handler marks the record torn and goes on to the fence (technical question, *OPEN*).
-- **FR-75. Revoking a board that has a standby is complete when the acknowledgements arrive.** Revocation in the store (FR-59) plus re-pinning at the arbiter **and** at the partner (FR-79, unpinning is immediate). Each signs an acknowledgement with T*, the highest term for which it voted for the revoked device key; the successor takes only terms > max(T*). If either acknowledgement has not arrived within 2 terms of the command's delivery → exit (FR-80). Bound: after a revocation completed at time t_c, the stolen board gets no lease for slots after the end of term term(t_c + ε) + 1 (≈ 25 min with a 2-epoch term), under the conditions of L-56, L-60.
-- **Deleting a key** (FR-43) in CLUSTER also goes to the arbiter: it stops voting for the pair "device, key" (a vote per device or per pair: technical question, *OPEN*).
-- **Site failure.** The standby asks the arbiter for a vote for a term that starts after the failed board's last term plus a margin; then FR-70. The cost is a few epochs of missed duties, not slashing. The failed board owes the standby nothing.
-- **A planned move** of one board of the pair to a new board: FR-101/102; the new board starts a new run (FR-70).
-- **Setting up a pair:** the key is imported into both boards of the pair in one ceremony (FR-57): two ciphertexts, one per board; the store holds both under one key record (one key server, holders A and B).
+### 5.5 Importing a key made by another tool [paper], under review
 
-### 6.2 Time (distributed mode gets signed time from outside)
-- **FR-76. Trusted time is a challenge and answer.** Each voter creates a nonce (RNG) and starts its own counter; n sources with pinned keys sign ("EHS/time/v1", network, source, nonce, time, uncertainty) or answer in native Roughtime with nonce = H("EHS/time/v1" ‖ network ‖ device key ‖ nonce) and a check of the delegation chain. Only distinct pinned sources, only this nonce, only a valid signature are accepted; q answers from distinct sources are needed (at most f = q−1 liars). Bound: T_lo = min(time − uncertainty), T_hi = max(time + uncertainty + RTT); a liar can only widen the interval; the maximum width is a setting; wider → refusal and alert. Roughtime is also checked by MINT ≤ MIDP ≤ MAXT. From then on, "now" advances by a local counter driven by the crystal, with hardware clocking monitoring and a cross-check of two independent oscillators, with the largest allowed drift δ [software model: δ = 50 ppm, ε = 3 s]; a stopped or reset counter = "no time". Fresh time by challenge at least once per lease term. Host time is only a hint, never trusted time. **The key server is never a time source; nor is the arbiter.** Sources are in different failure domains; n = 4 external sources, q = 3, **counting one per operator**, not per server; if the hourly probe shows 3 of 4 collected in less than 95 % of hours, add a fifth independent operator, do not lower q; which ones: technical question, *OPEN* (formats: RFC v1, draft-11, draft-07).
-- **Parameters.** Divergence of accepted sources at most 60 s; horizon W = 2 epochs: a slot above "now + W" → refusal; a working board replaces its anchor only with a full new anchor from q sources, never extends it one source at a time; an anchor older than 30 days → alert, not a stop.
-- **The refusal "slot later than the board's trusted time"** is CLUSTER only (here it is the protection against the far future, on top of FR-23).
-- Ciphertext format ehs-seal-v1 §7 step 7: the time-quorum member and the rule "do not sign until the quorum bound has arrived" are CLUSTER only.
+Lido asked for this: a key made by pqkeygen, in an ERC-8519 keystore with its EIP-8559 record of used leaves.
+- **If the key has signed elsewhere, stop that signer for good first,** and only then export its record. If the record names an epoch above the key's first ceiling, the import is refused.
+- **The offline computer opens the keystore,** not the host. It checks both trees against the public key and the VRF root, then encrypts the key for two boards as in 5.3.
+- **One key, one import, ever.** The board can't tell whether someone else still signs with that key.
+- **The board uses only leaves the record doesn't list.**
+- **The record isn't authenticated,** so votes start above both its last epochs and the current epoch. That costs a few epochs of duties. If the old signer was made to sign further ahead and the record doesn't show it, our board could still sign a conflicting vote. So moving a key away from a host you no longer trust isn't safe.
+- **The board doesn't sign such a key's registration;** pqkeygen has done that. The registration is sent only once both boards have signed receipts.
+- **Trial keys.** pqkeygen suggests 2^20 leaves for trials, below the smallest size this design accepts (5.2). The test version will have to allow that size, for test networks only.
+- **Copies exist outside our boards,** in the keystore and the mnemonic. Nothing said here about "no copy outside the boards" applies to these keys.
 
-### 6.3 Safety of the pair
-- There are never two holders in one term while each voter votes once: that would take four votes from three voters.
-- "Arbiter compromised" in this section and in L-56 means a **physical attack on the dongle**: its chip has been opened, or someone at the service machine has interfered with its power or clocking (glitch, overclocking, flash rollback; class L-57/L-68). A service machine compromised only remotely merely delays or withholds votes: no pair [*PRELIMINARY* until the bench].
-- One host compromised, the arbiter honest: no pair. Only the arbiter compromised: no pair, **if the link between the sites is intact**.
-- **A pair is possible** (L-56): the arbiter compromised together with one host; the arbiter compromised and the link between the sites cut (with honest hosts); a rollback of the arbiter's log without FR-71; q or more time sources lying while one host is compromised (L-60).
-- Split brain without the arbiter: both stop at the end of the term; only the arbiter unavailable: signing continues; only the link cut: the active board renews with the arbiter's vote.
-- **Software-model control set (CLUSTER):** start-of-run floor (FR-70), target bound to the slot (FR-69), voter fence (FR-71), time quorum (L-60), vote horizon (FR-77), a vote with someone else's device key (FR-79), revocation with T* (FR-75; control not yet defined, §12.3) — plus the whole SOLO set for planned moves (§12.3).
+---
 
-### 6.4 The service
-- **FR-110. Heartbeat gap of no more than 15 min (CLUSTER only).** The board sends the service a heartbeat [DEFAULT: once every 1 min] over the FR-112 channel. The check is made **at load**: gap = (request time − last received heartbeat of this board) − (downtime of the service itself within this interval), by the service's clock. The service keeps in flash/DB the time of each board's last heartbeat and, once a minute, its own "alive" mark, so its downtimes are known: service downtime does not put the fleet on hold, and a service restart does not reset a board's gap. Gap > 15 min → the key is on hold until the operator decides (FR-59). The check does not stop a working board that has a key. This rule only refuses (availability, not safety).
-- **FR-111. The service's floor database only raises.** Service = machine + arbiter dongle (FR-72) + the store behind it. For each key the service keeps the floors reached by each board of the pair, signed with that board's identity key; at load the board takes max(its floors in flash, the service's floors). The service cannot invent a board's floors (the board's signature), nor lower them (only max). A compromised service can only cause refusals. In SOLO there is no database, only the store, as before.
-## 7. Key lifecycle
+## 6. Leaves and the record
 
-### 7.1 Where things are
-| What | Where | Note |
+### 6.1 Which leaf
+
+For a duty the board takes `next_leaf` and moves it up by one. The host never names a leaf. A leaf taken and not signed is burnt. At the end of its range the key stops on this board.
+
+### 6.2 What the board stores
+
+**Per key,** about 480 bytes:
+
+| Field | Rule |
+|---|---|
+| `next_leaf`; the vote's last source and target; the last slot of a block, of proposer preferences and of a payload-timeliness vote; the anomaly count and its base | only rise |
+| last signed `M` of each duty type | written in the first commit, before the signature. A new block empties the envelope's |
+| the entry in flight: leaf, `M`, first randomizer `R0`, state | `open` → `committed(c)` → `used`, never back |
+| registration leaves used, at most four | only added |
+| fee recipient, and the time of the order that set it | the later order wins |
+| state: active, cold, frozen or retired | |
+| rate allowance, `s_in`, the `recovered` flag, format version, CRC | |
+
+**Per board:** the fork schedule, the ceiling of each key, the tombstones, the board's own keys and certificate, and the level it was provisioned at.
+
+**The manifest.** Every write is one or more records and then a manifest that lists the address and number of every current record. A record counts only if the newest verified manifest names its address. Nothing found by scanning is ever used to sign.
+
+**Damage is never read as "empty".** An unreadable word in one key's record freezes that key. One in the board's own records or in the manifest freezes the board. Anything written after the newest manifest is an unfinished write and is skipped.
+
+### 6.3 Order of writing
+
+1. Check the request against the record, the duty rules, the ceiling, the rate cap, and the path of the next leaf to the key's root. A refusal changes nothing.
+2. **Commit** the record: the leaf is taken, the floors move, the allowance is charged, the entry names leaf and message. The write routine compares the new record with the stored one before it writes, and again with what it reads back: the entry must name exactly the stored next leaf, and no floor may fall.
+3. Open `prf` only. Compute `R0 = first 20 bytes of Keccak-256(prf ‖ P ‖ frame ‖ M ‖ leaf)`, where `frame` is the constant that `Spec.lean` puts there. Do it twice, on separate code paths. Compare. Wipe `prf`.
+4. **Commit** `R0`, then give it to the host.
+5. Only then may anything for this signature touch `S`.
+
+Power lost before step 2 is complete: nothing was used. After it: the leaf is used, and if no signature follows, it is burnt. A key has one entry in flight. A new request that passes all checks burns an open one.
+
+### 6.4 The rate cap
+
+Each key may use **3 leaves per epoch, with a burst of 35.** The allowance refills by the board's own crystal, is stored with every commit, and gains nothing from a restart or from time spent without power. It bounds how fast a hostile host can use up a range and wear the flash. A key that spent its allowance just before a restart waits up to 128 s. Both numbers are fixed for the product: an update with other values is refused.
+
+### 6.5 The log in flash
+
+- **Region:** 512 KB in four segments of 128 KB, on the chip's most durable pages. Three rotate, and one stays erased for a wipe.
+- **A write is not trusted until it is read back.** By the manual, a word caught by a power cut may read as blank, valid or damaged, and may change later. So the flash alone never says where the log ends. Four registers that live on the coin cell do:
+
+| Register | Holds |
+|---|---|
+| `NEXT` | the first word that no write was ever started on. It moves before a write begins, so a word a power cut may have touched is never written again |
+| `LAST` | the newest manifest that was written and read back. Only when it is set does a commit exist |
+| `SEG` | each segment: erased, used, or must be erased |
+| `CUTS` | how many writes were cut |
+
+- **When a segment is full,** the current records are copied to the next one and read back, a new manifest is committed, and only then is the old segment erased. We estimate 0.3 s, about once in 37 signatures.
+- **Waiting after cut writes.** A start that finds `n` cut writes accepts no new write for `2^n` seconds, at most 600. Ten minutes of uptime clear the count. An honest site waits 2 s after a cut that hit a write. Without this rule a host that cuts the power every second would wear the flash out in about a year.
+- **Erases that could repeat** wait for ten minutes of uptime and a pause in requests, at most one per segment and start.
+
+**Life of the flash, estimated:** about 4.5 years with 10 active keys at the full rate cap, 2.2 years with 20; about 13 and 6.5 years in honest use. A hostile host that only cuts the power needs about 1.9 years, and about one year if it also drives every key at the cap. The operator would see missed duties from the first day.
+
+### 6.6 The rollback counter
+
+`live` is the value of the hardware counter. Every commit's records carry `A_rec = live + 1`. After the record and its manifest are written and read back, and `LAST` names the manifest, the counter goes up by one. Only then does anything leave the board or touch `S`. The offset `O` is 2, so a working board's counter never equals a reset one.
+
+**At every start, and before every commit, in this order.** `W` is the record of the newest manifest: the one `LAST` names, or the newest complete one a scan finds if `LAST` is 0.
+1. Nothing written: if `live ≤ 2`, a fresh board, which waits to be provisioned. Otherwise freeze.
+2. `W` is the record of a wipe and `live ≤ A_rec`: finish the wipe, then wait to be provisioned. If `LAST` is 0, do this only when no identity record of the board can be read; otherwise freeze, and the admin orders the wipe again.
+3. `LAST` is 0, or `LAST` names something unreadable, or `live < 2`: freeze.
+4. Compare `W`'s `A_rec`. `A_rec = live`: go on. `A_rec = live + 1`: the power went between the record and the counter; raise the counter and go on. `A_rec < live`: older flash was put back; freeze. `A_rec > live + 1`: the counter was lost; freeze.
+5. Every address in the manifest must hold the record it names, and the lock level must be the recorded one. Otherwise freeze the board. A damaged record of one key freezes only that key (6.2).
+6. Accept.
+
+**A frozen board signs nothing and commits nothing.** The way out is a **wipe**, ordered by the admin:
+1. choose a counter value above everything the store shows, including what its unreadable words may hide;
+2. write one record with the tombstones, the next admin key and that value into the spare segment, read it back, and set `LAST`;
+3. raise the counter to that value;
+4. erase everything else, sealed keys included.
+
+A wipe that is cut after step 2 continues at the next start. The board is then provisioned anew, with new keys of its own, so nothing sealed or addressed to its former self works any more.
+
+**If a wipe can't be verified,** because the board's own record is unreadable, a locked board is scrap.
+
+---
+
+## 7. Signing
+
+### 7.1 What the board signs, and the rules
+
+The host sends the message's fields and names the key. The board checks the type against a fixed table, takes the domain from its own network and schedule, and computes `M`. It never signs a hash from the host.
+
+| Duty | Rule, beside the ceiling and the rate cap |
+|---|---|
+| Attestation | source not above target; target strictly above the last one; source not below the last one |
+| Block | slot strictly above the last block's |
+| Proposer preferences | slot strictly above the last ones'; the fee recipient is the one the admin set |
+| Payload-timeliness vote | slot strictly above the last one |
+| Payload envelope of a self-built block | below |
+| Proof of possession | section 5.4 |
+
+- **Epoch floor:** a block, preferences or a payload-timeliness vote in an epoch below the last vote's source is refused. An honest duty never is. This keeps slot duties apart after a recovery, which sets epoch marks only.
+- **The same message again** is allowed: a message whose `M` equals the last one of its type is no conflict (7.5). For the envelope the rule below says it.
+- **Everything else is refused:** builder bids, builder registrations, aggregates, sync messages, exits. In the current Izar specification exits are requested from the withdrawal address.
+
+**The ceiling.** A key signs nothing above its ceiling epoch. The admin sets it at import and extends it, 90 days ahead, renewed monthly. It never falls. Without a ceiling a key signs nothing. It limits how far ahead a hostile host can have a key sign, and so how long a recovery has to wait. An operator who forgets to renew stops signing at the ceiling.
+
+**One board holds the right to a longer ceiling.** For every key the offline tool records which stay is the **holder**, and it signs an extension or a handover only for that one. The holder changes in two ways:
+- by a handover, once the new board has shown it has the key, but only if the stay it left is still the holder at that moment and the tool has signed no other arrival of this key on the new board since. Otherwise only the second way is open;
+- by a recovery or a raise, once the new board has shown that its vote marks lie above `C_max`, the highest ceiling the tool ever signed for that key, for any board, delivered or not.
+
+So two boards never cast conflicting votes, whether the old one is dead, hidden or was wrongly given up: the old one can't sign above `C_max`, and the new one can't sign at or below it. This holds if the tool's record is right (10.4).
+
+**Fee recipient.** Each key has one, set by the admin. Preferences that name another are refused, and with none set all are. In a block the board sees only the hash of the payload bid, so **a hostile host can choose a bid that pays someone else.**
+
+**Payload envelope.** When a proposer builds its own payload, Izar wants a second signature by the same key. The board signs one envelope per block:
+- only for the block it signed last, recognised by the block's signing root;
+- only if the payload's fee recipient is the admin's. The host sends that address with its four sibling hashes in the payload's tree, and the board folds them itself;
+- the same envelope may be repeated, another one for that block is refused;
+- the board writes the builder index, the block's root and its parent's root itself.
+
+The host needs two leaves in the allowance for such a proposal. A recovery, a move or a raise between block and envelope leaves that block empty.
+
+### 7.2 The board searches: registrations only
+
+The board tries `c = 0, 1, 2, …` with `R = (R0 + c) mod 2^160` until the 80 digits of `Keccak-256(R ‖ P ‖ root ‖ frame ‖ M ‖ leaf)` add up to 160. Then it opens the one-time values, verifies the result and releases it, as in steps 5 and 6 below. The output must be byte for byte what `Spec.lean` gives for the same key, leaf and message.
+
+### 7.3 The host searches, the board checks: every duty
+
+**BEGIN.** The host sends the message, the leaf's hash and its path. The board runs 6.3 and returns the leaf, `R0` and `M`. The host needs `M` for the search, and for a block it can't compute `M` itself.
+
+**Search.** The host looks for the smallest `c` whose digits add up to 160. This needs no secret.
+
+**FINISH.** The host sends the leaf, the `M` it used, and `c`.
+1. There must be an open entry for this leaf with a recorded `R0`. If its path is gone from RAM after a restart, the board asks for the same BEGIN again.
+2. The host's `M` must equal the recorded one. If not, a plain refusal: the entry stays open.
+3. `c` must be below `2^21`; if not, a plain refusal. The digits from the **recorded** `M`, leaf and `R0` must add up to 160; if not, refuse and count an anomaly.
+4. **Commit** `c`. From now on no other `c` is accepted for this leaf.
+5. Compute the digits again from the record, compare, open `S`, compute the 80 values, wipe `S`.
+6. Compute the digits a third time, from the `R` in the finished signature. Complete all 80 chains by these, and climb to the key's root. Only if that gives the right root does the signature leave.
+
+**What this costs in security.** A hostile host may choose among about 25 valid `c`. By our own estimate that costs about 6.5 bits of the scheme's 159, in the worst case. The estimate ignores quantum attacks and covers a single full-size key, while an operator has many, and ours have fewer leaves than the scheme's maximum. The published formal proof covers only signers without this choice. **An outside cryptographer has to review it before we recommend mainnet.** If the review finds it unsafe, we have no fast enough fallback on this chip.
+
+### 7.4 Faults and side channels
+
+These are defences, not guarantees.
+- **Anomalies.** A `c` below `2^21` whose digits don't add up, two computations that differ, or a failed verification counts as an anomaly and costs one unit of allowance. After four the key freezes until an admin order. A correct host causes none.
+- **The check before release** catches one fault in the digits, the opening or the completion. The signature is also masked with a value that is neutral only if the computed root is the right one.
+- **Not caught today:** a fault that changes `M`, a floor, a ceiling or the schedule in RAM before the duty rules read it. One such fault could let out a slashable signature. A fault that turns an active key into a cold one, followed by a recovery, could start it again on used leaves. Before the product this needs an answer; we plan to have the rules read these values from flash again and judge twice. [paper]
+- **Secrets can be exercised without limit** by repeated requests and restarts: `V` at every BEGIN of a block, `prf` once per restart at the right moment, and `S`, for one hash, at every signed request that shows a cold key. We make no claim about what a power trace of that gives.
+
+### 7.5 Lost replies and repeated requests
+
+The board recognises a repeat by `M`, never by a request number.
+
+| When | Same message | Another message |
 |---|---|---|
-| Operator's stored key (EIP-2333 mnemonic, EIP-2335 keystore, QR — any form) | offline, with the operator | the whole key, forever; the system does not protect it (L-43) |
-| BLS key in the clear | in the board — for the duration of one multiplication; in the tool's memory — at the moment of import | nowhere else |
-| Board identity key | only in the board: wrapped, its own SECWM page (FR-98) | born inside, not handed out; zeroed on tamper (FR-97) and on a failed lock check (FR-115) |
-| BLS key ciphertext | the key server's store and its snapshots (FR-59: access as for the live store, retention ≤ R) | useless without this board (L-44); nowhere else (NFR-25) |
-| Slashing-protection floors, key list, configuration, policy | board flash (SECWM for the floors) | survive power-off |
-| Validator keys in RAM | only SRAM2, wrapped (FR-100) | do not survive power-off (NFR-22) |
+| the signature is still in RAM | the same signature again; no leaf, no write | the normal path |
+| after a restart, if the leaf isn't open | signed again at a **new** leaf | the normal path |
+| between BEGIN and FINISH | the same leaf, `R0` and `M` again | if the rules allow it, the open leaf is burnt |
+| FINISH repeated | same `c`: the same signature, if still in RAM | another `c`: refused |
 
-### 7.2 Import, start-up, replacement
-- **FR-57. Import is a board command.** The tool reads the secret key only from standard input (no echo; not from a file, arguments or the environment), holds it in memory that is barred from being swapped out, and overwrites it after handing it over. The board accepts the key only if there is a matured M-of-N authorization (FR-11) for its public key, which names the public key and **the slashing-protection lower bounds from the operator's offline record, never from the host's history** (Rule 9); it seals the key with its device key and returns a ciphertext bound to the device, the BLS public key, the network and the lower bound; at import the board issues a random record identifier; the tool passes the ciphertext together with the load acknowledgement to the key server (via the operator's workstation), and the key server, having checked the acknowledgement (FR-102), writes the ciphertext itself; the record identifier is stored as a field of that record (key server specification key-server-v1; convenience and cleanup, not protection; FR-43 erases this record). The plaintext copy in the board is wiped after sealing. **Trust assumption:** import is a one-time ceremony; its security rests on the operator's check of the machine, not on the protocol. The machine is a clean offline machine (default). The path from the tool to the board is encrypted to the device public key from the registry (recommended). The pre-signed voluntary exit is made in the same ceremony (§4.7). Effective floor = max(ciphertext floors, flash floors of FR-66) — FR-95; in CLUSTER, on top of that, the conditions of FR-64, FR-77 and the raise of FR-70. **Import happens at any point in the board's life, not only at initialisation:** to add a key — this ceremony; to delete — FR-43; to replace — delete and import. Floors are keyed by the validator public key, so a new key starts from its own import floors; **a re-import of the same public key** takes floors only from the operator's offline record (Rule 9), never from zero or from the host. In CLUSTER, adding and replacing go to both boards of the pair in one ceremony (§6.1).
-- **FR-58. No export.** There is no command that returns the validator key in the clear, the device key, or anything from which they could be recovered; this is checked by a test over the full command list.
-- **FR-20.** The BLS key in the clear is stored nowhere except in the operator's stored key; inside the board it appears only for the duration of one signature.
-- **FR-21.** An existing EIP-2335 key and a DVT key share take the same path (FR-57); the key keeps an origin label.
-- **FR-26.** The mnemonic and the seed never enter the board; the board receives the secret key once, at import.
-- **FR-28.** There is no PIN; unlocking is the load (FR-55).
-- **FR-30.** The device key and the identity key are born in the board at initialisation and do not leave it; only the public parts go outside, signed by the identity key.
-- **FR-31.** The board itself seals at import, with a symmetric key bound to the chip (FR-41); the format is ehs-seal-v1. Asymmetric cryptography (HPKE) only protects the path at import.
-- **FR-32.** The first load of a key new to the board happens only after import or a move (FR-57, FR-101); after that, loading is automatic (FR-96).
-- **FR-33.** The board's flash holds no BLS keys, no seed and no mnemonic — only what §7.1 lists.
-- **FR-34.** A failed unwrap changes nothing, is counted, slows down the following attempts and raises an alert; the reason is given as a code.
-- **FR-35, FR-60. Board replacement.** SOLO — §5 (Rule 7 or exit); CLUSTER — §6.1 (lease takeover or Rule 7). A new board is set up by import (FR-57) only on exit-and-new-validator or under Rule 7; the same key must not be imported into the replacement with a bound taken from EIP-3076 (Rule 9). The old board: destroy the identity key or the board.
-- **FR-43. Deleting a key.** A narrowing command (FR-13): it removes the key from the board's key list in flash (FR-55) and in the same step deletes the record in the store; in CLUSTER, also at the arbiter (§6.1). There are no "tombstones"; the key can return to this board only by a new import under a fresh one-time authorization (FR-12) with lower bounds per Rule 9.
-- **FR-61. Deposits and exits are outside the device.** Deposit data: offline, with the standard tool; exit: by an EIP-7002 request or a pre-signed VOLUNTARY_EXIT (FR-56). **NFR-20:** what is known about EIP-7002 (Final, Pectra; called by the 0x01 address; fee from 1 wei; overpayment is not refunded; 0x00 — first a change to 0x01); for a CSM operator the path without the validator key is Ejector (FR-80).
-- **FR-56. Domain list.** With the validator key the board signs only: attestation, block, RANDAO, sync-committee message and contribution, selection proofs, aggregate and proof, builder registration (FR-22). Voluntary exit, deposit, change of withdrawal credentials and an unknown domain are always rejected.
-- **FR-106. Gloas (ePBS) — from the fork epoch in the built-in schedule; the epoch is not set yet, and until then only the pre-Gloas rules apply** (consensus-specs 7091c5c). (a) New types in the domain list: PTC payload attestation (0x0C000000) and proposer preferences (0x0D000000) — parsed, and their root computed, on the board, like the others. (b) `AttestationData.index`: before Gloas only 0; from the Gloas epoch, 0 or 1 (otherwise, after the fork, valid attestations would be refused — missed duties, not slashing). (c) The payload envelope of the board's own block (0x0B000000): the board does not hash the full payload; the envelope arrives **as field roots**, like the bid in (f): the payload as the roots of its fields, `block_hash` and `fee_recipient` in full; the envelope's `builder_index` and `beacon_block_root` in full; the board itself rebuilds the payload root and the envelope root by the same procedure; there are no Merkle branches. The board signs only if `block_hash` equals the `block_hash` of the bid in the block that this board itself signed for this key and slot (the bid is held in RAM per key), `fee_recipient` equals the pinned one, `envelope.builder_index == BUILDER_INDEX_SELF_BUILD`, and `envelope.beacon_block_root` is the root of that block. Otherwise it refuses. The envelope is not slashable; the rule closes off fee redirection. (d) L-2 (the fee recipient with an external builder) becomes checkable on the board through the preferences and the bid. (e) The M0 benchmark measures the cost of progressive Merkle hashing on the U585. (f) **SSZ forms per fork (EIP-7688 is part of Gloas; consensus-specs v1.7.0-beta.5).** The core chooses the form of each container by the fork epoch from the built-in schedule; from Gloas, Attestation and everything that contains it (AggregateAndProof) are hashed in the progressive form. A Gloas block arrives **as field roots**: `BeaconBlockBody` as 13 field roots; the bid (`ExecutionPayloadBid`) also as field roots, and only the checked fields in full: `block_hash`, `fee_recipient`, `builder_index` (rules (c)/(d) read them); `slot` and `parent_block_root` as roots: no rule reads them, and a mismatch yields an invalid block (missed duties, not slashing; slashing protection takes the slot of the block itself); a field moves to "in full" only when a rule starts reading it; the board hashes them itself and rebuilds the bid root and `body_root` with one progressive-merkleization procedure (EIP-7495: mixing in `active_fields`; a progressive list mixes in its length). The full body is impossible (worst case 2.34 MiB against 786 KB of SRAM); there are no branches and no gindex code on the board; there is no signing of a Gloas block from the header alone. The board signs the root it computed itself, so a host lie about a field yields a signature that is useless for the real block. **Refusal on an unknown fork:** after the last fork whose forms the core knows (currently Gloas; Heze and anything later — refusal), a block, an aggregate and the new types are rejected with a named code (`UnsupportedFork`), never signed with the old root.
+**A used leaf is never opened again,** not even for the same message.
 
-### 7.3 The key in the board's memory
-- **FR-36.** Inside the board the BLS key is always wrapped, in RAM too. After unwrapping, the device key is wiped from RAM.
-- **FR-37.** The key is unwrapped for one signature only. Order: parsing and root (FR-6) → domain list (FR-56) → slashing protection, limits (FR-9, FR-23), in CLUSTER lease and time (FR-64, FR-76) → policy (FR-22) → filter (FR-83) → writing the floor to flash (FR-66) → hash to a curve point → decryption → multiplication → re-encryption → wipe → response. While the flash write is in progress, there is no key in the clear in memory.
-- **FR-38.** Everything the key touched is wiped: the key, intermediate values, the stack, registers — with a wipe the compiler will not optimise away; the signature is computed on a separate stack in SRAM2 that is wiped whole.
-- **FR-39.** The key's position in the region is chosen at random for each signature; the offset is stored separately.
-- **FR-40.** One-time memory key: in RAM the BLS key is wrapped under a random key for one signature; after the signature it is re-encrypted under a fresh one. Randomness: a generator seeded from a hardware source; a failure of the source raises an alert, and signing with the loaded keys continues.
-- **FR-41.** The one-time key is stored only wrapped under the KEK; on STM32U5/N6 this is the DHUK via SAES in the secure privileged state; code in the non-secure half gets a different DHUK. On RP2350 it is an OTP secret accessible only to the secure half; the page with the device key is locked after boot until reboot (L-41).
-- **NFR-16.** FR-39/40 protect against partial and one-off memory reads, but not against a full snapshot with registers; the root of the protection is the KEK (FR-41). None of this protects against code in the secure half or against side channels during multiplication (L-47, L-49). The cost is tens of microseconds per signature [estimate].
-- **NFR-21. Clean memory at start.** At every start, before any other code, all SRAM where keys could have been is zeroed (with NFR-22, SRAM2 is also cleared by a backup-domain reset; in hardware, SRAM_RST = 0 and SRAM2_RST = 0, FR-115). This is the response to the cold-boot memory attack (L-52).
+### 7.6 What the host talks to
 
-### 7.4 Firmware, boot, update (farm tier)
-- **FR-42.** The firmware is split into a secure half and a non-secure half. In the secure half: loading and storing keys, the identity key, parsing and root, rules and floors, policy, command checks, signing, the tamper handler. In the non-secure half: the USB stack, frame assembly, the encrypted channel. A bug in the non-secure half makes the attacker equal to a hostile host.
-- **FR-45.** Firmware is updated only with release signatures **and** an M-of-N command for this device, with a delay. The version must not be rolled back.
-- **FR-46.** Initialisation and locking are one procedure on an offline machine: flash the firmware → create the device key and the identity key → pin the admin keys, the rack host, the key server (CLUSTER: the partner, the arbiter, the time sources) → set the FR-83 filter (if needed) → take the signed status and a trial FR-107 token, write the identity public key into the registry → write the FR-115 boot option bytes (BOOT_LOCK = 1; NSBOOTADD0 = NSBOOTADD1 = check stub; NSWBOOT0 = 0, NBOOT0 = 1; SRAM_RST = 0, SRAM2_RST = 0) → enable secure boot, RDP2 without OEM2 → reboot and check that debug, an unsigned image and the BOOT0 pin are rejected. The last step is irreversible; the first runs use reversible settings.
-- **FR-107. Self-attestation token (in M1).** On a request with a nonce, the board issues a COSE_Sign1 EAT (PSA claim names where they fit), signed by the **identity key** under its own domain tag — the same key that answers the FR-55 challenge and signs LoadAck and the retirement record. Fields: nonce · board identifier · hash of the identity public key · hashes of the secure and non-secure images and the release version · RDP level and secure-boot state · mode · hash of the pinned configuration (including the FR-83 filter). The identity key is created on the board in FR-46; the default TF-M attestation key (a public constant) is neither shipped nor accepted. Zeroing on tamper (FR-97) ends attestation without a separate step. The root of trust is our ceremony and reproducible builds, not the manufacturer (L-69).
-- **FR-108. The list of allowed releases at load is off.** The token is issued but is not required for handing out the key (FR-96); enabling it is the sixth condition of FR-96, only by the maintainer's decision.
-- **FR-109. Public token verification.** A registry extract signed by an admin key; hashes of reproducible builds; a separate verifier tool.
-- **FR-29** (consumer tier). The firmware relies neither on the Trezor secure element nor on the authenticity check in its app.
+The board speaks a framed protocol over USB. Its byte format will be published with the firmware.
 
-## 8. API, signing, slashing protection
-- **FR-1.** The host service implements the remote-signing API v1.4.0, compatible with Web3Signer: signing, key list, `upcheck`. Management endpoints are on a separate port.
-- **FR-2.** Lighthouse, Teku, Nimbus, Prysm and Lodestar work without patches.
-- **FR-3.** Types up to and including Fulu, with Electra forms (Gloas — FR-106): attestation, block, RANDAO, aggregation slot, aggregate and proof (both names), three sync-committee types, builder registration. Exit, the deprecated `BLOCK` and pre-Bellatrix blocks are rejected with a named reason.
-- **FR-4.** The SSZ schema is chosen by fork (epoch and `fork_info`), not by type name.
-- **FR-5.** Repeating the same request returns the same signature; a different request for the same slot or target is rejected forever.
-- **FR-6.** The board signs only parsed typed messages; it computes the root and the domain itself from the fork schedule and genesis root that it stores.
-- **FR-7.** The host service ↔ board channel is encrypted and authenticated; the board is bound to the rack host's key (the unlock key, FR-96 item 2).
-- **FR-112. End-to-end channel board ↔ board and board ↔ service (both modes; the host only relays).** Messages between the boards of a pair, between a board and the arbiter dongle, and between a board and the service (key, heartbeat FR-110, floors FR-111) go over Noise between the pinned identity keys of the ends; the host forwards opaque bytes. Signatures of votes, records and commands stay inside the channel as they were: the channel adds confidentiality and cuts off a foreign peer, but it does not serve as proof.
-- **FR-8.** The host service keeps an EIP-3076 database (the second line): no more than one signature in flight per key; the record is written before sending to the board; interchange v5 import and export. There is no database shared between sites. It does not supply floors to the boards (Rule 9).
-- **FR-8a. Merge on import.** Importing interchange v5 into the host service's database is a merge with the live database (EIP-3076 merge), not a replacement; 10 of the 38 interchange tests check exactly this. The board does not import interchange: it only takes max(its own, received) as the floor.
-- **FR-9.** The floor rule: block — only a slot above the last one; attestation — target above the last one and source not below the last one. Exact values per key are in RAM; before any signature is released, flash already holds a bound covering it (FR-66); after a restart the bound serves as the floor (FR-10). The rule does not depend on clocks or on the host.
-- **FR-66. The floor in flash, written ahead.** Flash holds a bound written ahead: current epoch + 10 (for blocks, 320 slots); exact values per key are in RAM; on reaching the bound, the board writes a new one and only then releases the signature. Flash is written once every 10 epochs; wear does not grow with the number of keys (NFR-7). **Each new bound is appended as a new 128-bit word to an erased page, with its own integrity check (as in FR-67): ECC does not reliably catch a torn word, and garbage with valid ECC must not be read as a bound; a torn record or one that fails the check is skipped, and the last intact bound applies. This is safe because a signature beyond the old bound is released only after the new bound has been written and read back with a valid check; a page is erased only when full (~512 bounds per 8 KB page, ~22.5 bounds per day — a page fills in ~23 days, ~16 erases per year), and pages alternate.** Erasing for every bound would wear out a page's 10,000 cycles (DS13086 Table 89) in ~444 days. **The cost is missed duties, not slashing:** after a sudden power loss the board refuses until the chain passes the bound — up to 10 epochs (~64 min), ~5 on average. With a clean stop and with a wipe while power is kept (lost session FR-27, USB events without power loss FR-63) there are no missed duties; an unplug with power loss counts as a sudden loss.
-- **FR-10.** After a restart, a power loss, a reload, or a loss or rollback of the host's database, the board will not sign anything below what it has already signed.
-- **FR-24.** Prometheus metrics, health check, structured logs, log events without an alert: refusal to hand out the key (FR-104); alert rules: board missing, root or signature mismatch, failed unwraps, randomness source failure, no "alive" signal from the watcher; CLUSTER — no two votes, no time.
-- **FR-25. Doppelganger.** After a key's first load, signing starts no earlier than two epochs later — the host service enforces this (in SOLO the board does not know the time); this protects availability against a key running somewhere else and is not a layer against a compromised host; the operator guide requires enabling the client's built-in protection.
-- **FR-68. The software dongle is a first-class build target.** `eth-hw-signer-softdev` carries the same logic (shared core code, or a shared specification and test vectors); slashing scenarios of both modes run in CI on every commit. A change that passes on one and fails on the other is not accepted.
-## 9. Protocol, adapters, post-quantum readiness
-### 9.1 Protocol
-- **FR-44.** Farm tier: USB CDC-ACM; on top of it, Noise channel records between pinned keys and frames carrying SSZ messages, the same for all tiers.
-- Messages: hello and signed status; public keys; challenge and load (FR-55), load acknowledgement (FR-102); signing; M-of-N commands (submit, execute, cancel) and narrowing commands (freeze, deletion); retirement and retirement record (FR-101); CLUSTER: votes, time, revocation acknowledgements. Refusal codes are stable. The version is "major.minor"; an unknown major version is refused.
-- **FR-113. Signature schemes.** Admin keys and the recovery key are **Ed25519** (RFC 8032); M-of-N is a list of distinct signatures (at most 8), each verified separately; what is signed is SHA-256("eth-hw-signer-admin-v1" ‖ SSZ(command)). For Ed25519, the board only verifies. Why: admin keys are in hardware tokens (FR-11), and those sign Ed25519 and P-256, not BLS12-381; aggregation is not needed; the primitive is already in the firmware. P-256 is not in v1: it is added with a new scheme identifier (FR-52). **The board identity key is a single key, BLS12-381** (min_pk, DST `EHS_IDENTITY_BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_`); the same key signs CLUSTER votes and time; each message starts with its own purpose label, and no label is a prefix of another (checked by a test). The key server signs nothing for the board (FR-105).
-- **FR-114. Key lifecycle messages** follow the board protocol specification (board-wire-v1): the `AllowImport` command (M-of-N, import delay; the source of the floors is the operator's offline record or the retirement record of a named board), `ImportKey` (the secret is only in it; the response is the ciphertext, a LoadAck and a random record identifier; a repeat under the same authorization before it expires gives a new ciphertext and the floors do not change: this is how a lost response is healed), `KsChallenge` (the board builds the challenge message itself), `LoadKey` → LoadAck, `KsDenied` (the FR-104 log), `Retire` and `DestroyIdentity` (narrowing), `GetRetireRecord`. On the wire, a key is named by its BLS public key, not by a cell index. Acceptance: board-wire-v1, including matching verdicts of the §12.3 controls through the board firmware's frames and through softdev.
+| Group | Requests |
+|---|---|
+| Signing | BEGIN and FINISH for each duty; collect a proof of possession |
+| Reading | board state and version; a key's state; a nonce; the signed request of 10.1 |
+| Admin orders | provision, import, sleeping copy, handover, recover, raise, extend ceilings, set fee recipient, add a fork, unfreeze, release a slot, sign a registration, wipe, update |
 
-### 9.2 Adapters (roadmap)
-- **FR-47. Adapter contract.** An adapter is an untrusted input on the host; it cannot weaken any rule of the board; an interface that needs a signature over a ready-made root or over arbitrary bytes is not served.
-- **FR-48.** Adapter No. 0 is the remote-signing API (this is FR-1). **Only this one is in the grant.**
-- **FR-49** (outside the grant). An adapter to `lidofinance/tee-signer` as one of the N signers of the gateway (option A); it needs their "pinned device key" kind.
-- **FR-50** (outside the grant). An "HSM-like" interface: PKCS#11 with its own BLS mechanism, the parameter is a typed request, not a root.
-- **FR-51.** A target map is kept, with an assessment of the connection point (Charon, SSV, Vouch, Dirk, Web3Signer, Commit-Boost); everything unverified is marked as such.
+Refusals come in three kinds: **never retry** (a duty rule, a used leaf), **locked** (a frozen board or key, a retired or sleeping key), **retry later** (no allowance, a missing path, a wait of 6.5). The host must send BEGIN and FINISH for one key one after the other.
 
-### 9.3 Post-quantum readiness
-- **FR-52.** The signature scheme identifier is in frames, the key record, the sealed format and commands; an unknown one is refused.
-- **FR-53.** The rule "a slot only grows; the same slot only with the same message" is expressed through the existing floors and the record before signing (FR-9, FR-37) and does not depend on the scheme.
-- **FR-54.** The sealed format and the handshake carry an algorithm-suite identifier; a hybrid X25519 + ML-KEM-768 is provided for.
-- **NFR-18.** Signing with a one-time hash-based key is feasible on the chip [estimate]; generating the key for the whole lifetime is done offline; signing each slot needs a record written "N slots ahead".
-- In the grant: only the identifier fields (FR-52, FR-54). What to say in the grant application is *OPEN*.
+The [remote-signing API](https://github.com/ethereum/remote-signing-api) draft covers only leanXMSS attestations so far. For blocks we use our own extension and will follow what the API adopts. On a local network a patched Teku signed through the software model, and a second, unpatched Teku accepted its blocks and votes. That network used consensus-specs from before v1.7.5.
 
-## 10. Non-functional requirements
-- **NFR-1. Deadlines** (normal operation, declared capacity). p99 ≤ 2 s, limit 3 s; in a degraded CLUSTER after a site failure, missed duties are allowed (NFR-2); a block does not wait behind routine signatures longer than one signature. Not tested on hardware.
-- **NFR-2. Capacity.** Goal: ~1,000 validators on 10 STM32U5 boards, ~100 keys per board; this is a goal, conditional on the M0 benchmark ("approximately 1,000 validators on 10 boards"). A signature on a Cortex-M33 at ~160 MHz takes 0.1–0.3 s [estimate]. 100 keys ≈ 6–7 signatures per slot; the worst slot is ~8 keys × 0.3 s = 2.4 s with a window of ~4 s [estimate]. CLUSTER: each board also holds ~100 keys of its partner; after a site failure, ~200 keys per board, so the worst slot is ~4.2 s with a window of ~4 s [estimate]: either M0 shows that it fits, or there are missed duties until recovery.
-- **NFR-3.** At least 32 concurrent requests from the client.
-- **NFR-4. Availability.** SOLO: a board failure means downtime until Rule 7 or an exit; a site failure means downtime. CLUSTER: a site failure means takeover after the last term + margin (several epochs). A rack host failure stops signing on its boards (L-16).
-- **NFR-7.** Flash wear does not grow with the number of keys; an endurance estimate is published (technical question, *OPEN*; CLUSTER: plus writing the vote for the term).
-- **NFR-8. Releases.** Reproducible build, signatures of two maintainers (the second is the backup maintainer), pinned dependencies; an update is always an explicit operator action.
-- **NFR-9. Licences.** Host service, core, tools, farm-tier firmware: Apache-2.0; the Trezor fork: GPL-3.
-- **NFR-10. Evidence.** An RFP compliance table, numbered limits, a threat model, model tests with a hostile host and store for both modes, fuzzing of the parsers and the protocol, a latency table.
-- **NFR-11.** Public repository `eth-hw-signer`.
-- **NFR-19. Locked debug is mandatory.** RDP 2 (without OEM2, NFR-17), debug locked irreversibly; the lock state is in the signed status; the tool does not import a key into an unlocked board; the lock is checked at every power-on (FR-115). *PRELIMINARY*.
-- **NFR-13, NFR-6** (consumer tier, future). Only Trezor revisions on the STM32U5; the revision is checked at the acceptance of each device; the limits of the tier are published (L-7, L-8, L-11, L-35).
-- **NFR-12, NFR-15.** The physical model and the storage model: §11.
-- **NFR-14, 17, 22, 23**: §2; **NFR-16, 21**: §7.3; **NFR-18**: §9.3; **NFR-20**: §7.2; **NFR-24, 25**: §4.7.
-## 11. Threat model and accepted limits — *PRELIMINARY*
-Table of attackers and defences: [threat-model.md](threat-model.md).
+---
 
-### 11.1 What we promise
-**NFR-5.** Someone who fully controls the signing host gets neither the key nor a slashable signature. They can: stop signing; get valid attestations for a head of their choosing; redirect block rewards where the recipient cannot be checked (FR-22); in SOLO, get future duties signed within the jump limit, and further by repeating requests (L-64); there too (in CLUSTER, within "now + W", §6.2), shift the floors of all the board's keys through one flash bound and a power cut (L-72; the response is exiting and replacing the keys, FR-116). In CLUSTER the promise holds as long as the arbiter is not compromised together with that host and fewer than q time sources lie (L-56, L-60).
+## 8. Blocks and the VRF
 
-### 11.2 What we do not promise — accepted limits
-| No. | Mode | Limit |
-|---|---|---|
-| L-43 | both | The operator's stored key is the whole key, forever; the system does not protect it; the operator's responsibility |
-| L-44 | both | The board's device key + any of its ciphertexts = the BLS key; protection: only keeping it in the chip |
-| L-45 | both | Nobody vouches for the device's public key at import; rule: setup only offline; no operations on a compromised machine; a machine in which a compromise is detected is disconnected |
-| L-46 | both | An old board with an old ciphertext is a working copy of the key until its identity key is destroyed or it is revoked |
-| L-47, L-49 | both | The BLS scalar lies in RAM in the clear for the duration of the multiplication; RAM encryption does not protect against code in the secure half or side channels. **Risk accepted**: no blinding; constant time and the rate limit (FR-23) remain |
-| L-52 | both | Cold-boot memory attack: risk accepted; NFR-21 and the SRAM2 erase on tamper remain |
-| L-53 | both | An attack without breaking the session (working in place or a relay): the FR-27/63 layers do not fire; closed by the rack and the sensors (NFR-14, FR-99) |
-| L-57 | both | Rollback or cloning of the board's flash by physical attack: the thief slashes the validator themselves, with no gain; only the chip's monotonic counter, tested against reset and voltage drop, closes it (technical question, *OPEN*) |
-| L-58 | both | A stolen running board (including via a relay) signs until detected; SOLO: until exit, harm without slashing under L-43, slashable until withdrawable_epoch; CLUSTER: until term(t_c + ε) + 1 after a completed revocation (FR-75). A revocation in the key server does not stop a running board (FR-59) |
-| L-59 | both | The operator is cut off from the network, the thief is not: the window is unbounded, no slashing. Accepted |
-| L-64 | SOLO | The far future: the jump limit applies per request; repeated requests from a compromised host shift the floor in steps; no slashing as long as the board's flash is not rolled back (L-57); harm: pre-signed future duties and missed duties |
-| L-65 | both | Tamper sensor defeated without power (getting through the potting without destroying the sensor, or destroying it and restoring it before power-on): a working board with an intact identity key; the thief still needs the rack host and the address, and only until revocation |
-| L-66 | both | A power cut in the first ~0.12 ms of the zeroing (before the first word) or a persistent flash write failure leaves the identity key intact (on a write failure the board stays halted until power loss, FR-97); our own board: 1 ms power hold-up (NFR-23); Trezor T3B1: accepted |
-| L-67 | both | The window from theft to revocation: a thief with the board and control over the rack host gets the key until revocation; window = from the alert to revocation by a human; goal: no longer than X = 12 h (NFR-25) |
-| L-68 | both | Power and clock glitches: the internal TAMP monitors catch voltage above the top of the range (ITAMP1; below it, a brownout reset), temperature (ITAMP2) and faults inside SAES/AES/PKA/TRNG (ITAMP9); ST does not claim resistance to fast glitches and it is not tested (bench test, technical question, *OPEN*). The same tampering with the power or clocking of the arbiter dongle at the service machine = "arbiter compromised" (L-56) |
-| L-69 | both | The FR-107 token is self-attestation: the firmware reports on itself, there is no manufacturer root (DHUK is not bound to the image, RM0456). A release signed with our key can lie; a physically extracted identity key forges tokens (no worse than today: such a key already passes FR-55). Publicly: "relies on our ceremony and reproducible builds", **never** "a hardware root, like a TEE" |
-| L-70 | both | A fault during the option-byte load that corrupts FLASH_OPTR at once in RDP and TZEN **and** in the boot fields (NSWBOOT0/NBOOT0 or NSBOOTADD) bypasses the FR-115 check; not tested on the U5 (technical question, *OPEN*). The outcome of such a fault is RDP level 1, not the key by itself: flash, backup registers, backup RAM and SRAM2 cannot be read through debug, boot from RAM or the bootloader, at either TZEN = 1 or TZEN = 0 (RM0456 §7.6.2, Table 65); checked per the RM, not on the U5. Two limits: (1) SRAM1/SRAM3 are not in Table 65: during an attack in place the key must not lie in them (FR-100); this does not concern a powered-down board; (2) "execution from flash" at level 1 reads everything, so the property rests on the boot target being our stub (NSBOOTADD0/1, FR-46). The same fault may clear SRAM_RST/SRAM2_RST (one FLASH_OPTR word). Extraction requires a second fault (estimate: ≤ 1 week, NFR-25) |
-| L-71 | both | A snapshot of the key server's store younger than R (FR-59) still holds the ciphertexts of a revoked board: an extracted KEK plus such a snapshot yields the key without the server. Reading a snapshot is the same compromise as reading the live store (the same access); such a case falls under the NFR-24 window (exit), not NFR-25 |
-| L-72 | both | Floor ratchet through the shared bound (Lido forum, thread 12227, post 14, Zealynx): a compromised host shifts one key's floor by repeated jumps (FR-23), in SOLO without bound until the response, in CLUSTER no further than "now + W" (§6.2), except under L-60; and one unclean power loss makes the shared flash bound (FR-66) the floor of all the board's keys. No slashing as long as the flash is not rolled back (L-57); harm: refusals for all the board's keys; response: an incident, exiting and replacing the keys (FR-116); and the cost is the replacement time: the exit queue plus activation of the new deposits, days or more depending on the queues, not hours |
-| L-56 | CLUSTER | A slashable pair is possible (arbiter compromised = a physical attack on the dongle: the chip opened, or tampering with power/clocking at the service machine; a remote compromise of the machine does not yield a pair, *preliminary* until the technical question is closed): the arbiter compromised together with one host; the arbiter compromised and the link between sites cut (with honest hosts); a rollback of the arbiter's log without FR-71 |
-| L-60 | CLUSTER | q or more of n time sources lie, with one compromised host → a pair |
-| L-61 | CLUSTER | Foreign clocking on a stolen board shifts its own "now"; safety rests on the clocks of the two other voters (FR-77) |
-| L-63 | CLUSTER | The start-of-run floor (FR-70) during non-finality may block attestations with a lagging source; the cost is availability; the takeover time during non-finality is not promised (technical question, *OPEN*) |
-| L-2 | both | The recipient in a block is checked only with a proof of the body; the builder's payment inside an MEV block cannot be checked today; check it if it ever becomes checkable |
-| L-3 | SOLO | No automatic failover: a board failure means Rule 7 or exit |
-| L-13 | both | Imported keys and DVT shares existed outside the system; protection starts at import |
-| L-15 | both | A sudden power loss costs up to 10 epochs of missed duties (FR-66) with a regular bound; with a bound shifted by a compromised host, until the chain passes it (L-72, FR-116) |
-| L-16 | both | The rack host is a single point of failure for the availability of its boards |
-| L-24 | both | No independent audit in the grant; peer audit before mainnet |
-| L-28, L-29 | both | Whoever holds the admin-key threshold and the host can, after the delay, perform dangerous operations; the delay is useful only if the alert got through (the admin-key threshold is *OPEN*; the watcher is mandatory, FR-14) |
-| L-41 | both | RP2350 is the weakened tier: the KEK is readable by the secure part; secrets at rest in external flash |
-| L-7, L-8, L-11, L-35 | consumer | Trezor: a click at boot; the secure element is unavailable; the vendor header keys are public; the buttons must not be handed to the host |
-## 12. Acceptance
+Each proposal carries a VRF reveal. It leaves the board **only together with the signature on its block.** Because the reveal is part of the block and of the state after it, the host can't compute the block's root, and the board does:
 
-- **Parsing acceptance (FR-6).** Every container the core parses is tested against the consensus-specs `ssz_static` vectors (mainnet preset, pinned version, sha checked at download); our own container definitions for differential tests are not enough. The EIP-3076 interchange tests are a pinned set (38 files). Results are reported per backend, separately (the software backend, by design, fails the rollback case).
+1. The host sends the slot, proposer index, parent root, the roots of the other six body fields, the old RANDAO mix, 25 hashes from the state's tree, and the reveal's 22 upper path nodes.
+2. The board computes the slot's reveal from `V`, climbs to the VRF root, and wipes `V`.
+3. It computes the body root with the reveal in place.
+4. It computes the state root. The state holds the reveal in two places: this epoch's RANDAO mix, `sha256(old mix ‖ reveal[0] ‖ 02 00 00 00)` with `reveal[0]` the first of its 33 values of 40 bytes, and the body root in the latest block header, whose own state-root field is 32 zero bytes there. The board writes both leaves itself and joins them with the 25 hashes. Places and depths are constants of the firmware; the host names none.
+5. It computes `M`, applies the rules, and goes on with 6.3.
 
-- **Gloas (FR-106 (f)):** gloas `ssz_static` for AggregateAndProof, Attestation, BeaconBlock, BeaconBlockBody (reconstructing `body_root` from field roots), ExecutionPayloadBid (from field roots), ExecutionPayloadEnvelope (from field roots, without branches), PayloadAttestationData, ProposerPreferences; for each checked field of the bid and the envelope (`block_hash`, `fee_recipient`, `builder_index`, `beacon_block_root`), two negative tests: policy violation → refusal with a code; host lie (the request carries the correct value, the real block a different one) → signing root ≠ the real block's root. Plus a vector of a fork after Gloas (Heze) → `UnsupportedFork`, not a signature.
+**The 25 hashes, in order,** each group from the leaf upward: 16 for the entry inside `randao_mixes` (index: epoch mod 65 536); 4 for that field (index 8 in its group of 16); 2 for `latest_block_header` (index 3 in its group of 4); the root of `genesis_time`; the rest of the state's fields, `sha256(root of places 21 to 84 ‖ 32 zero bytes)`; the state's field mask. The board joins: the group of 16 with the rest; the group of 4 with that; `genesis_time` with that; that with the mask.
 
-### 12.1 M0 — at our own expense; starts right after the grant application is published
-1. **BLS signing benchmark** (hash to point and multiplication separately; blst in portable C) on STM32U5 with SAES, STM32N6, Pico 2: cycles, stack, RAM, match with the reference.
-2. **"Key in memory" probe:** decrypt → sign → re-encrypt → wipe; a RAM dump between signatures and after a signature contains no plaintext key and no intermediate values; the same at release optimisation.
-3. On STM32U5: SAES with DHUK in the secure state unwraps what it wrapped; from the non-secure state, the result is wrong.
-4. One reversible board-locking probe.
-5. The host service passes the API examples; scheme selection by fork and idempotency are covered by tests; the core passes the test vectors.
-6. Model test of the floor rule (≥100,000 runs, with restarts); fuzzing of parsing.
-7. A farm of software dongles with slowed signing: deadlines hold at the stated capacity (~100 keys per board).
-8. v0: RFP compliance table, limits, threat model, signing-time table.
-9. **Measure and report** (FR-100): peak secure stack and key store for 100 and 200 keys against 64 KB SRAM2.
+**A false hash** from the host gives a block the network refuses, never a second signed block for the slot: `M` is recorded first, and another `M` for the same slot is refused.
 
-### 12.2 M1 — both modes in parallel (~6–8 weeks)
-- Firmware on physical boards; all FRs of its mode are met on hardware.
-- **Host compromise (FR-116):** a test over the full command list (as FR-58) — no command lowers the floor; a freeze with one admin key stops signing; model: repeated jumps by the compromised host + unclean power loss → refusals for all keys of the board, a "signed ahead" alert on the first jump, not one slashable pair.
-- **Key:** flash holds no BLS key and no seed; a foreign, substituted or unsigned ciphertext does not unwrap; after power-off there are no keys, after power-on the host loads them without a human (FR-96); a refusal to hand out the key — log and retry (FR-104); loading does not zero the floor; key deleted (FR-43) → restart → old genuine ciphertext → "I don't know this key"; a request from a foreign address is rejected (FR-43a).
-- **Tamper:** destroying the sensor under power → identity key zeroed, SRAM2 erased, the board fails FR-55; destruction without power → zeroing at the next power-on, before the identity key is unwrapped; a half-zeroed key = "opened"; floors and configuration intact (FR-97–99). Check of the linker map (FR-100), including the identity-key page outside the WRP areas (FR-98).
-- **Locking (FR-115), on reversible bench settings:** RDP ≠ 0xCC, TZEN = 0 or BOOT_LOCK = 0 → at power-on the identity key is zeroed, the board fails FR-55; separately, RDP 1 at TZEN = 1 and BOOT_LOCK = 1 (the RDP 1 → 0 regression with erase is reversible) → the secure first stage zeroes; the check stub runs at TZEN = 0 with NSBOOTADD0 and with NSBOOTADD1 at both BOOT0 levels, the address not replaced by a default; the check stub zeroes the same words as FR-97, then all SRAM (on the reversible bench, RDP 0, TZEN = 0: a pattern in SRAM1/2/3, check stub runs, debug read → zeros); SRAM_RST = 1 or SRAM2_RST = 1 → identity key zeroed.
-- **SRAM erase on reset (FR-115, NFR-21; RM0456 Rev 7).** A debug read at RDP 1 and TZEN = 1 proves nothing: after reset all SRAMs are secure, debug at level 1 is non-secure only, and the read returns zeros or an error whether the memory was erased or not. Therefore:
-  - **Test image** without software zeroing (otherwise zeros cannot be told apart from NFR-21 and the check stub), privileged (in the TZEN = 1 branch, secure); it reads SRAM1, SRAM2 and SRAM3 itself and sends what it read over UART or USB. Its stack, .data and .bss are in a reserved block outside the pattern areas (zeroing by the C runtime must not give a false success). The initial SP comes from the vector table in flash. **Until SRAMBUSY (bit 8) clears in all RAMCFG_MxISR, the image runs on registers only:** an SRAM access during the erase waits on the AHB bus until the erase ends and would hide the time being measured. There are no exceptions before that point: stacking writes to SRAM, and NMI and HardFault cannot be masked, so the prologue must not fault (no SRAM accesses, no unaligned accesses, none outside flash and peripherals). The image takes a cycle-counter timestamp when each flag clears; if the flags are already clear by the first instruction, this is recorded as an observation ("SRAMBUSY not set by the first instruction"), not as a conclusion: it means "the erase finished before the core came out", "it has not started yet" and "there is none" alike. The verdict is based only on the image's read and the negative control. The image writes the pattern itself (at TZEN = 0, it can also be written by debug), then OBL_LAUNCH.
-  - **Negative control, mandatory in every branch:** the same image, the same OBL_LAUNCH with SRAM_RST = SRAM2_RST = 1 → the pattern survived. Without it, zeros do not prove that the hardware erased.
-  - **Branch TZEN = 0, RDP 1 — first** (this is the attack configuration: a fault that cleared TZEN; SRAM1/3 are not in Table 65, and debug reads them). In this branch NSBOOTADD0/1 point to the test image (reversible bench), not to the check stub; booting the check stub is covered by the "Locking" item. The order is because TZEN 1 → 0 is possible only with an RDP 1 → 0 regression, and the regression erases all SRAM — reversible on the bench, but it costs a reflash between branches. Pattern in SRAM1/3, OBL_LAUNCH, debug connected under reset; measure the time from reset release to the first successful debug read against the time SRAMBUSY clears. Under reset the debugger holds the core, and the image does not run until it is released; with debug connected at RDP 1 the core does not fetch instructions from flash (RM0456; not tested on the U5 — the bench records it). Therefore in this branch debug reads only the SRAMBUSY flags in RAMCFG (a peripheral; whether debug can access it at level 1 is not confirmed by the RM — the bench records it, and if it cannot, the SRAMBUSY clear time is taken only from the run without debug) and SRAM1/3; SRAM2 is not accessible to it (Table 65), and SRAM2, like the image's timestamps, is taken from a separate run without debug, **after a power-off (POR)**, not after a reset under debug. The first debug reads are the first **and** the last word of SRAM1 and SRAM3: the erase order within a bank is unknown. A read during the erase also waits and returns zeros, so a leak is possible only if debug gets access before the erase starts — RM0456 does not say this; that is what is measured. Pass: debug never sees the pattern; the image reads zeros after the erase. Plus its own negative control (debug sees the pattern).
-  - **Branch TZEN = 1, RDP 1 — second:** SECBOOTADD0 points to the test image (reversible bench, BOOT_LOCK = 0); NSWBOOT0 = 0 and NBOOT0 = 1, as in FR-46, so that the BOOT0 pin and RSS do not divert the boot (Table 26); the image reads SRAM1/2/3 → zeros; SRAMBUSY timestamps; negative control.
-  - **Time** [estimate, not a measurement]: N AHB cycles for an SRAM of N 32-bit words; at 4 MHz MSIS after reset (to be confirmed against RM0456) — SRAM3 512 KB ≈ 32.8 ms, SRAM1 192 KB ≈ 12.3 ms, SRAM2 64 KB ≈ 4.1 ms. It is measured.
-  - The check-stub test at RDP 0, TZEN = 0 is the "Locking" item above, unchanged: without locking, debug reads the real contents.
-- **Memory:** the M0 item 2 tests in full; two dumps, before and after signing, share no blocks of the wrapped key (FR-39/40); after unwrapping there is no device key in RAM (FR-36); the KEK is in no dump; no flash write happens while a key is in the clear.
-- **Firmware split**: the non-secure half does not read the secure half's memory and does not get a signature over an unchecked root.
-- **Key move (both modes):** Rule 7 with a power cut at every point; ONEPEND: a second reassignment before LoadAck is rejected; a LoadAck confirming a different command is rejected (FR-102).
-- **CLUSTER:** votes, lease, takeover on site failure, revocation with T*, q-of-n time (one liar among q does not shift "now"; an answer to a foreign nonce is rejected; horizon W), the voter's power-on fence — on hardware and in the model; the epochs of missed duties at takeover (site failure, planned move) are measured and reported.
-- Test vectors in full, EIP-3076 interchange, byte-for-byte signature comparison with Web3Signer.
-- **Model:** the full model test with a hostile host (including hiding a live board before takeover, and any key-load orders) and a hostile store, for each mode — not one slashable pair with all guards in place (software dongle, FR-68). L-57 scenarios: rollback and cloning of the board's and the voter's flash, clock desync (CLUSTER), policy for RANDAO, the sync committee and exit.
-- **Watcher:** a "signed ahead" alert per FR-82 (floor ahead of the head by > 2 epochs, bound > 10 + 2), an alert on signing by a held or revoked board; the watcher's "alive" signal is lost — alert (FR-62).
-- **M-of-N commands:** format, replay, a delay that survives a reboot, cancel, rotation; the watcher sees a pending command. An update missing one of the two signatures is rejected.
-- Locking: after FR-46, debug and an unsigned image are rejected.
-- **FR-83 filter:** one test for each kind of rejected program and for each execution failure; "a corrupted program will not make the board sign what the core alone would have rejected"; differential tests of the compiled program against a reference condition evaluator.
-- **Attestation FR-107…109:** the verifier rejects a token of a foreign image, of an RDP1 board, of a zeroed identity key, of a stale nonce, and a token signed with the default TF-M key.
-- **CLUSTER, service:** FR-110 — gaps of 14 and 16 min, service downtime within the gap does not count, a service restart does not reset the gap; FR-111 — the service's floors are raise-only, an unsigned or foreign floor is rejected; FR-112 — a message not from the pinned key is rejected.
-- Five clients on a devnet; load test; latency table; first signed reproducible release. Scheme identifier fields (FR-52, FR-54): an unknown value is rejected with a named code; the adapter contract test suite for adapter No. 0 (FR-47).
+**What the host needs:** a beacon node that processes the block with an empty reveal and hands out the 25 hashes, and a validator client that sends them. Both are patches today.
 
-### 12.3 Software-model controls: one control per guard
-Each named guard has exactly one control in the software-model list, which removes only that guard, with an expected outcome recorded in advance (red on LOAD and/or PAIR, etc.), and a scope in which the request actually reaches that guard. A row may add a negative control that must stay green.
+---
 
-| Guard | Mode | Control (what it removes) | Expected |
-|---|---|---|---|
-| Halt on retirement (a) | both | RNS2: the stop flag | PAIR |
-| Floor after an unclean boot (b) | both | R1aB2: `after_power_loss()` | PAIR |
-| A retired board does not load | both | RETIRED: the Retired refusal at load; scope — a repeated LoadCmd to the retired board | LOAD (signing keeps its own refusal for a retired board) |
-| First assignment is signed | both | ADMIN0: the signature check on a first assignment without a record (forged admin) | LOAD, PAIR |
-| A self-load is not a first assignment | both | ADMIN0-KS: `by == Admin` in `from.is_none() && by == Admin`; scope — a reload from the key server to a non-holder | LOAD, PAIR |
-| Second first assignment | both | KS0: the key server's check | LOAD, PAIR, STUCK |
-| Signed fields | both | NSIG: `holder` from the LoadCmd bytes; `marks` from the RetireRecord bytes (two expressions) | LOAD, PAIR / PAIR_slashable |
-| Own record | both | SELF: own record (the holder is the board itself) | LOAD, PAIR |
-| One pending move | both | ONEPEND: the server's check on reassignment; binding of LoadAck to the LoadCmd hash | LOAD, PAIR |
-| Target bound to the slot | CLUSTER | FR-69 | PAIR |
-| Start-of-run floor | CLUSTER | FR-70 | PAIR |
-| Voter fence | CLUSTER | FR-71 | PAIR |
-| Vote horizon, time quorum | CLUSTER | FR-77; k lying time sources with one compromised host (L-60): k ≥ q, and k = q−1 as the negative control | PAIR at k ≥ q; no pair at k = q−1 |
-| Vote names the device key | CLUSTER | FR-79 | PAIR |
-| T* on revocation: successor only after max(T*), exit FR-80 without acknowledgements | CLUSTER | FR-75 — control not yet defined | PAIR |
+## 9. Restarts and updates
 
-This table is the reference for splitting out the voter component.
+- **Restart:** the board runs the start procedure of 6.6. Nothing else is rebuilt. The public tree of each key lives on the host, about 336 MB at b = 23, with about 320 MB of VRF nodes.
+- **Clock changes on the host** have no effect: no leaf and no duty rule reads the host's time. The times the board knows come from signed admin orders.
+- **Updates** [paper]:
+  - A small boot stage of our own, write-protected and never changeable once the board is locked, checks the release's signature and starts one of two image slots. It has no USB. Proposed release signature: SLH-DSA-SHA2-128s.
+  - The running firmware writes the new image to the other slot under an admin order that names the image's hash. The new image gets one trial start and goes back to the old one if it doesn't confirm itself.
+  - Older versions are refused. The record and the keys stay. An image that can't read the record refuses to start rather than starting empty.
+  - **Known gap:** as designed now, a hostile host that keeps cutting the power during start-up could use up the boot stage's log within hours. A fix is designed and not yet checked. No board is locked before it is.
+  - On a locked board a failed update has no other way in, so every update path is rehearsed on real boards first.
 
-### 12.4 M2 — ~+5 weeks
-- Hoodi: 7 days, then 30 days of live duties without a single slashable signature; the commitment is at least 100 validators on physical boards for all 30 days; the goal is ~1,000 on 10 boards. The 30-day milestone that unlocks half of the payment is tied to the ≥ 100 commitment.
-- Efficiency, board reliability and flash wear are published.
-- A public canary on Hoodi with ≥ 3 validator clients — when everything is ready, not in M1.
+---
 
-### 12.5 Before a mainnet recommendation (outside the grant)
-At least three months of continuous operation on Hoodi without slashing; peer audit passed, findings fixed.
-## 13. Open questions
-Resolved questions are recorded in the body, in their places; only open ones are listed here.
+## 10. Moving a key and losing a board
 
-**Design:**
-- the M-of-N admin-key threshold (the watcher is mandatory — FR-14);
-- the import machine (default — a clean offline machine);
-- firmware partitioning;
-- encryption of the key on its way to the board;
-- whether offline wrapping remains a second import path (default — no, only FR-57);
-- ciphertext only in the key server's store and its snapshots, under the rule of FR-59 (default — yes, FR-55);
-- every USB failure — a key load from the store (under FR-96 and FR-104 this is the default behaviour);
-- what from the farm tier fits into the grant;
-- the chip (default STM32U5 with SAES; final after the M0 benchmark).
+### 10.1 A planned move [paper]
 
-**Technical:** signing time; key copies in blst, the stack; the KEK and the device key on each chip; side channels (a lower bound on the extraction time for NFR-24 and NFR-25; for now — an estimate by analogy); STM32N6; the U5 board, Trezor; RP2350; offline tools; USB events, zeroing, power hold-up, glitches, the monotonic counter (FR-115: the stub at TZEN = 0, the boot path and the zeroing executor at BOOT_LOCK = 0 and TZEN = 1, option-byte load failure — L-70; when the hardware SRAM erase at reset ends relative to the option-byte load and the debug connection — by SRAMBUSY and connect-under-reset, §12.2); flash endurance; a vote per device or per pair; time sources; narrow floors during non-finality; the COSE algorithm for the FR-107 token with a BLS identity key (COSE has no registered BLS12-381 algorithm); a measurement of verifying a retirement record and an envelope of 8 Ed25519 signatures on the U585 (the board protocol specification board-wire-v1); a relay that selectively delays the arbiter's votes to one site (no software-model control yet).
+The old board works. The move has no silence.
+
+1. The new board signs a **request**: its identity, a random number from the offline tool, a nonce of its own and one of the old board's, the key's state there, its leaf range, floors and ceiling, its `s_in`, the signing time of the last order the board took, and the hash of its fork schedule.
+2. The admin orders the handover on the old board. It refuses if the key isn't active there or the new board would refuse the result.
+3. The old board **retires the key first,** in flash, and only then releases the encrypted key and a signed statement of its final record: next leaf, range, floors, ceiling, fee recipient, and the new board's identity, its nonce and its `s_in`.
+4. The new board checks that the statement is signed by a board whose identity its own admin key certified. It accepts only under an admin order over the same nonce, only if the statement names this board and this stay, and only once. It takes each mark at the higher of the two values, and the starting leaf by 5.3. It signs a receipt.
+
+If the new board only lost its nonce to a restart, the old board may hand over again, to the same board, at most three times. It refuses a repeat if the new board's `s_in` for the key has changed since the first request: the key has then already arrived there. If the new board has to be wiped first, it has a new identity and is refused; the key then goes on from its sleeping copy.
+
+**One arrival at a time.** The tool signs no second arrival for a key or a target board until the first has ended: by a receipt, by the time rule, or by unplugging the boards concerned.
+
+**A raise** [model] moves a key's vote marks up, by an admin order, and ends everything begun below them. It never touches leaves.
+
+**A release** [model] empties a key's slot for good, by an admin order that names its `s_in`. This board's copy of the key is gone. The same commit brings the last floors in its tombstone up to date, and the tombstone stays.
+
+**Leaving for another signer** isn't possible: no key leaves the boards except to another board.
+
+### 10.2 A dead board: Recover
+
+**Recover wakes the sleeping copy on the partner board,** and nothing else. The admin's order names the key, the board's own signed request, and `C_max` (7.1). In one commit the copy becomes active, starts at the bottom of its **own, never used** leaf range (5.3), and gets vote marks of `C_max + 1`. It still has no ceiling, so it signs nothing. Once the board has shown these marks, the tool makes it the holder and extends its ceiling.
+
+**The silence.** Duties resume after `C_max`: **about 60 to 90 days** with a 90-day ceiling renewed monthly. It can't be shortened, because a hostile host could have had the old board sign that far ahead and kept the signatures.
+
+**It is safe even if the old board is alive.** The two share no leaf, and their votes lie on different sides of `C_max`. Nothing rests on the operator's word that the board is dead.
+
+**What a dead board costs:** the silence for its active keys; and for the partner's keys their second copy. Until registrations close, registering a new key is faster than waiting. A key with no copy left needs an exit, requested from the withdrawal address, and a new validator, which after the switch may need a proof this design doesn't give (5.4).
+
+### 10.3 The pair
+
+Two boards, each active for 10 keys and holding the other's 10 asleep. When one dies, the other ends up signing for 20, and its flash then wears twice as fast. This version can't make a new sleeping copy from a running board. An operator who wants a spare puts a second copy on a third board when the key is made.
+
+Keep the two boards on separate power, better in different places. Once a year, ask each board for a signed request for every key, which proves that the copies still open, and measure the cell.
+
+### 10.4 What only the operator and the offline tool can guarantee [paper]
+
+Two boards can't see each other. If the tool gave two copies overlapping ranges, one leaf could be used twice, and then others might forge that key's signatures. If it treated two stays as holders, two boards could cast conflicting votes, which is slashable.
+
+So the tool keeps an append-only **register** of ranges, orders, ceilings and holders, and backs it up before any order leaves it. It also prints a numbered **sheet** with the fork schedule and the highest ceiling ever signed, kept apart from the backup.
+
+| Lost | What happens |
+|---|---|
+| the register; its newest backup is there | nothing |
+| the register and the newest backup | the tool starts from the sheet. Every board is unplugged once. Keys are silent for up to about 90 days |
+| the sheet too | a key goes on only if every board that holds a copy answers, one shows it active and all others asleep. Any other key has to exit |
+
+---
+
+## 11. Speed
+
+**Measured on the real board on 29 December 2026** at 160 MHz, with a test key of 2^23 leaves and the search on an Apple M5 Pro laptop: one signature 42 ms (median of 64 in a row, 38 to 71 ms), 35 ms of it on the board; the first after a restart 57 ms once the board is up. [Details and how to repeat it](../leanxmss-bench/). That firmware writes its records to flash but doesn't read them after a restart. It had no rules, no sealed key and no hardware counter.
+
+**Estimated for the finished firmware:** about 50 ms for an attestation, 0.35 s when the log changes its segment, 0.25 to 0.55 s for a block. Unsealing, the counter, parsing and the rules will add time that we haven't measured.
+
+One board signs one message after another. If the host loses a key's public tree, the board can rebuild 1 024 leaves of it at a time by an admin order, about 21 s each. [paper]
+
+---
+
+## 12. Later: a cluster [paper]
+
+Not part of SOLO, and we promise no date. Several boards on different hosts will have to agree before one of them signs, so that a signer can fail without waiting for a person. We are working on four boards of which three must agree. It would use the same kind of board and share the signing core with SOLO, with its own firmware image. SOLO has no voting, no lease and no switch to such a mode.
+
+---
+
+## 13. Open points
+
+**Under review, and may change this text:**
+- **Leaves by epoch.** The ERC-8570 draft ties duty leaves to the epoch. Our ranges break its rules, and following it needs full-size keys. This would change 5.1, 5.3, 6.1 and 10.
+- **Where the search runs** (7.3). Today the host searches. This depends on the chip (1.1).
+- **Requests for blocks in the remote-signing API** (7.6).
+- **A proof for new validators after the switch** (5.4).
+- **Keys through a new initialisation** after an empty cell (4.2).
+- **Import from other tools** (5.5).
+- **Where the line for physical access lies** (section 2).
+- **The boot stage's log, TrustZone, and a second signature by the operator on updates** (9).
+- **Tying the fee recipient into blocks with an outside bid** (7.1), and **making a new sleeping copy from a running board** (10.3).
+
+**To be tested on real boards before anything is locked:** that the counter and the four registers keep their values on the cell and through a change of cell; that only our firmware can step the counter; writing past a cut word; an interrupted erase; how long a wipe takes; the crystal's accuracy; the whole lock order up to its last step; power cuts at every point of a commit.
+
+**Not settled either:** the signature schemes (5.1, 9), the length of the ceiling and with it of the silence (7.1, 10.2), and who keeps the release keys.
+
+**Before we recommend mainnet:** three months of continuous duties on a test network, a peer audit of the code that decides what may be signed, and an outside cryptographer's review of the host search (7.3).
+
+**No claim of conformance with NIST SP 800-208.** It forbids exporting private keys even encrypted, and our import, sleeping copy and handover do that.
+
+**If Ethereum chose PQ Gasper instead of PQ Orbit,** leaves would follow from the message, two copies would share them, and whether a sleeping copy can be woken safely is open. We would support it all the same; only an outline exists.
