@@ -9,7 +9,8 @@ one() {
     n=$1; shift
     CARGO_TARGET_DIR=$PWD/target/$n cargo test --release --locked "$@" > "$L/$n.log" 2>&1; rc=$?
     echo "$n: exit $rc, $(awk '/^test result/ {p += $4; f += $6} END {print p + 0 " passed, " f + 0 " failed"}' "$L/$n.log")"
-    [ $rc = 0 ] || touch "$L/failed"
+    # $$ names this run: a set still going from an interrupted run can't pass for one of ours
+    [ $rc = 0 ] && grep -q '^test result: ok\. [1-9]' "$L/$n.log" && touch "$L/$n.$$.ok"
 }
 run() {
     case $1 in
@@ -18,10 +19,12 @@ run() {
     host) one host --manifest-path solo/Cargo.toml ;;
     frame) one frame --manifest-path solo/fw/frame-test/Cargo.toml ;;
     map) one map --manifest-path parts/chip/map-test/Cargo.toml ;;
-    *) echo "no such set: $1"; touch "$L/failed" ;;
+    *) echo "no such set: $1" ;;
     esac
 }
 [ $# -gt 0 ] || set -- parts signer-test-image host frame map
 for s in "$@"; do run "$s" & done
 wait
-[ ! -e "$L/failed" ] || { echo "FAILED, see $L"; exit 1; }
+bad=0
+for s in "$@"; do [ -e "$L/$s.$$.ok" ] || { echo "FAILED: $s, see $L"; bad=1; }; done
+exit $bad
