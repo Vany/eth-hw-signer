@@ -1,0 +1,21 @@
+[package]
+name = "solo-signer"
+description = "Begin/Finish, leaves, rate cap, duty rules, retries, admin acts (SOLO 6.1, 6.3, 6.4, 7)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+solo-api = { workspace = true }
+
+[features]
+test-image = []
+
+[dev-dependencies]
+lean_xmss = { workspace = true, features = ["std"] }
+keccak256 = { workspace = true, features = ["std"] }
+solo-store = { path = "../store" }
+solo-duty = { path = "../duty" }
+hal = { workspace = true }
+hal-mem = { workspace = true }

@@ -1,0 +1,15 @@
+[package]
+name = "solo-lean"
+description = "The leanXMSS steps of one signature, hashing only: the same bytes as upstream lean_xmss (SOLO 5.2, 7.3, 7.4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+solo-api = { workspace = true }
+keccak256 = { workspace = true }
+lean_xmss = { workspace = true }
+
+[dev-dependencies]
+lean_xmss = { workspace = true, features = ["std"] }

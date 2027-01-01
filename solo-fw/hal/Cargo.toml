@@ -1,0 +1,12 @@
+[package]
+name = "hal"
+description = "Hardware abstraction of the signer: word/page persistent storage (128-bit words, erase-unit pages), clock, TRNG. no_std."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# NONE on purpose: record encoding, the integrity check and the pick of
+# the latest intact record belong to the store (parts/store). This crate
+# only moves bytes.

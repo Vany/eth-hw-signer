@@ -1,0 +1,36 @@
+[package]
+name = "solo-chip"
+description = "Drivers of the STM32U585 for the SOLO signer: the flash region that reports damaged words instead of crashing, the rollback counter and its four registers, uptime from the crystal, random numbers, the RDP level."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: this crate only builds for thumbv8m.main-none-eabihf
+# (cortex-m-rt links a vector table and memory.x), so the host workspace
+# excludes it. map-test is a host crate of its own.
+[workspace]
+exclude = ["map-test"]
+
+[dependencies]
+bsp-u585 = { path = "../../bsp-u585" }
+hal = { path = "../../hal" }
+solo-api = { path = "../api" }
+embassy-stm32 = { version = "0.6.0", features = ["stm32u585ci", "rt", "time-driver-any", "unstable-pac"] }
+# The arena holds every task future; main, USB and watchdog together exceed the default 4096 (a panic on the board at a spawn after main's).
+embassy-executor = { version = "0.7", features = ["arch-cortex-m", "executor-thread", "task-arena-size-32768"] }
+embassy-time = { version = "0.5.2", features = ["generic-queue-64"] }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+
+[[bin]]
+name = "chiptest"
+path = "src/bin/chiptest.rs"
+test = false
+bench = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Symbols for nm/size only; debug info is not loaded into flash.
+debug = true

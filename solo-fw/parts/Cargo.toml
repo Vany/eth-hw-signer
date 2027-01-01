@@ -1,0 +1,20 @@
+# The shared libraries of the signer firmware: host-testable crates. `chip` (thumbv8m only) is its own workspace.
+[workspace]
+resolver = "2"
+members = ["api", "store", "signer", "duty", "lean"]
+exclude = ["chip"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+solo-api = { path = "api" }
+hal = { path = "../hal" }
+hal-mem = { path = "../hal-mem" }
+sha2 = { version = "0.10", default-features = false }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }
+lean_vrf = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7" }

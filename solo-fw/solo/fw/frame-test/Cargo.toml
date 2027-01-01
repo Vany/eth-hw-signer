@@ -1,0 +1,14 @@
+[package]
+name = "solo-fw-frame-test"
+description = "Host tests of the pure modules of solo/fw: frame.rs, the text of INFO and test_parts.rs (included by #[path])."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: a host crate, so it is not a member of the thumbv8m-only solo/fw.
+[workspace]
+
+[dependencies]
+solo-api = { path = "../../../parts/api" }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }

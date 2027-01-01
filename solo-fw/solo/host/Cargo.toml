@@ -1,0 +1,17 @@
+[package]
+name = "solo-host"
+description = "Host side: test keys and trees, the counter search, the USB client, the solo-host command."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+solo-api = { workspace = true }
+lean_xmss = { workspace = true, features = ["std"] }
+keccak256 = { workspace = true, features = ["std"] }
+lean_vrf = { workspace = true }
+solo-duty = { workspace = true }
+
+[dev-dependencies]
+

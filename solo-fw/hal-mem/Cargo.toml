@@ -1,0 +1,16 @@
+[package]
+name = "hal-mem"
+description = "In-memory word/page HAL flash for the host tests: byte-array flash with the fuse, write-fault, torn-program and erase-cut models, plus SimClock and SimRng. no_std + alloc."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hal = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
+
+[features]
+# For a build that removes protections on purpose.
+# Unused here; it gates the overwrite knob of the flash model.
+ablation = []

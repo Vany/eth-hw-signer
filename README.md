@@ -8,13 +8,13 @@ In the finished product the board will hold the validator keys, read every messa
 
 leanXMSS is the hash-based signature scheme planned to replace BLS for Ethereum validators. Each key is a large set of one-time keys, called leaves. Two different messages signed with one leaf make forgeries possible, so the signer must never use a leaf twice, not even after a power cut or with an old copy of its memory put back. That is the board's main job.
 
-> **Not ready. Don't use it with real validator keys.** The board makes real leanXMSS signatures, with a test key. The firmware that reads messages and keeps the record is written as a test version and has run only on a software model of the board. There is no release yet.
+> **Not ready. Don't use it with real validator keys.** The board makes real leanXMSS signatures, with a test key. The [test firmware](solo-fw/) that reads messages and keeps the record is written, for test keys only, and has run only on a software model of the board. There is no release yet.
 
 ## Buy and flash
 
 The prototype is a stock WeAct STM32U585CIU6 core board, about $14 with a coin cell and its holder. The design isn't tied to this chip: if a more suitable one turns up, we change it. It will stay a ready-made board that anyone can buy. We don't sell or ship hardware. We will publish signed releases and a guide: buy the board, flash it, lock it for good. None of that exists yet.
 
-What you can flash today is the [measuring firmware](leanxmss-bench/), which signs with a public test key. You can also check all its signatures without a board.
+What has run on a board is the [measuring firmware](leanxmss-bench/), which signs with a public test key. You can also check all its signatures without a board. The [test firmware](solo-fw/) builds and can be flashed too, but nobody has run it on a board yet.
 
 ## Where it stands
 
@@ -31,7 +31,7 @@ What you can flash today is the [measuring firmware](leanxmss-bench/), which sig
 | Offline tool for making keys | | | ✓ |
 | Import of keys made by pqkeygen | | | ✓ |
 
-The test firmware behind the second column isn't in this repository yet. On a local network, a patched Teku signed through that model, and an unpatched Teku accepted its blocks and votes. That network used consensus-specs from before v1.7.5.
+The second column is the test firmware in [`solo-fw/`](solo-fw/); what it lacks and what we know is wrong with it is in its [known gaps](solo-fw/KNOWN-GAPS.md). On a local network, a patched Teku signed through that model, and an unpatched Teku accepted its blocks and votes. That network used consensus-specs from before v1.7.5.
 
 **Next:** the first run of this firmware on the real board.
 
@@ -65,6 +65,7 @@ This is the design. The table above says which parts have run, and where.
 | | |
 |---|---|
 | [`docs/specification.md`](docs/specification.md) | how the signer is built |
+| [`solo-fw/`](solo-fw/) | the test firmware of the signer, its host program and tests. Test keys only; not yet run on a board |
 | [`leanxmss-bench/`](leanxmss-bench/) | the measuring firmware, its host program, a separate checker and all 68 signatures |
 
 The project began as a BLS signer. We stopped that work; its design, host service and benchmark are kept under the tag [`bls-design`](https://github.com/Vany/eth-hw-signer/tree/bls-design).

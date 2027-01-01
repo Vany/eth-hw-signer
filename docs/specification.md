@@ -9,7 +9,7 @@
 | Mark | Meaning |
 |---|---|
 | **[board]** | ran on the real board, in the [measuring firmware](../leanxmss-bench/) |
-| **[model]** | written in our test firmware and tested on a software model of the board; not yet run on a real one. The test firmware isn't in this repository yet |
+| **[model]** | written in our test firmware and tested on a software model of the board; not yet run on a real one. Source: [`solo-fw/`](../solo-fw/) |
 | **[paper]** | designed, not written |
 
 Parts of the design are still being decided. The text describes the version we hold today and says **under review** where it may change; section 13 lists those points.
@@ -424,7 +424,7 @@ The board recognises a repeat by `M`, never by a request number.
 
 ### 7.6 What the host talks to
 
-The board speaks a framed protocol over USB. Its byte format will be published with the firmware.
+The board speaks a framed protocol over USB. Today's byte format is in [`wire.rs`](../solo-fw/parts/api/src/wire.rs) of the test firmware; it will still change.
 
 | Group | Requests |
 |---|---|

@@ -1,0 +1,12 @@
+[package]
+name = "solo-chip-map-test"
+description = "Host tests of parts/chip/src/map.rs, the pure geometry of the store's flash region (included by #[path])."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: a host crate, so it is not a member of the thumbv8m-only parts/chip.
+[workspace]
+
+[dependencies]

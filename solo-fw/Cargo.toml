@@ -1,0 +1,14 @@
+# The two small crates every other workspace here uses. `parts`, `solo`, `solo/fw`, `parts/chip` and `bsp-u585` are workspaces of their own.
+[workspace]
+resolver = "2"
+members = ["hal", "hal-mem"]
+exclude = ["parts", "solo", "bsp-u585"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+hal = { path = "hal" }

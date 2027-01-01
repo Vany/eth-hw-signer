@@ -61,3 +61,37 @@ jobs:
           U585_HSE_HZ: "25000000"
       - run: ./qemu/run.sh
         working-directory: leanxmss-bench/code/keccak-m33
+
+  solo-fw-tests:
+    name: the test firmware's tests (${{ matrix.set }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [parts, signer-test-image, host, frame, map]
+    defaults:
+      run:
+        working-directory: solo-fw
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ${{ matrix.set }}
+          workspaces: solo-fw -> target
+      - run: ./test.sh ${{ matrix.set }}
+      - name: log of a failed test
+        if: failure()
+        run: tail -n 60 target/test-logs/*.log
+
+  solo-fw-image:
+    name: the test firmware's image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: solo-fw/solo/fw
+      - run: cargo build --release --locked
+        working-directory: solo-fw/solo/fw
+        env:
+          U585_HSE_HZ: "25000000"

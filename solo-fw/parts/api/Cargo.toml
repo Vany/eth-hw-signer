@@ -1,0 +1,12 @@
+[package]
+name = "solo-api"
+description = "Shared types, traits and the USB wire of the SOLO signer. No logic beyond encoding."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+

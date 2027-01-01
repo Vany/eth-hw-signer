@@ -1,0 +1,46 @@
+[package]
+name = "solo-fw"
+description = "The SOLO test image for the STM32U585CIU6 board: chip, store, lean, duty and signer behind the USB wire of solo-api. It adds no rule of its own."
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Own workspace: this crate only builds for thumbv8m.main-none-eabihf
+# (cortex-m-rt links a vector table and memory.x), so the host workspace
+# excludes it. frame-test is a host crate of its own.
+[workspace]
+exclude = ["frame-test"]
+
+[features]
+default = ["test-image"]
+test-image = []
+
+[dependencies]
+bsp-u585 = { path = "../../bsp-u585" }
+solo-api = { path = "../../parts/api" }
+solo-chip = { path = "../../parts/chip" }
+solo-store = { path = "../../parts/store" }
+solo-lean = { path = "../../parts/lean" }
+solo-duty = { path = "../../parts/duty" }
+solo-signer = { path = "../../parts/signer", features = ["test-image"] }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "10faa2fcad8ff4b03b049d722e8d1549497084e7", default-features = false }
+hal = { path = "../../hal" }
+embassy-stm32 = { version = "0.6.0", features = ["stm32u585ci", "rt", "time-driver-any", "unstable-pac"] }
+# The arena holds every task future; the default 4096 is too small for main and USB (seen with chiptest).
+embassy-executor = { version = "0.7", features = ["arch-cortex-m", "executor-thread", "task-arena-size-32768"] }
+embassy-time = { version = "0.5.2", features = ["generic-queue-64"] }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+
+[[bin]]
+name = "solo-fw"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+# Symbols for nm/size only; debug info is not loaded into flash.
+debug = true
