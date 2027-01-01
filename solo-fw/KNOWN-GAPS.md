@@ -30,17 +30,26 @@ The firmware prints these nine lines itself, as `missing=` in its answer to `inf
 | signed updates and refusal of older versions | the chip starts whatever was flashed last |
 | the admin signature | every admin command is accepted, from any program that can open the USB port |
 | sealed import | the key's seed passes through the host in the clear |
-| key generation on the board | keys are made by the host program from a name. In the finished design an offline machine makes them (§5.3) |
+| key generation on the board | keys are made by the host program from a name, or come from a keystore of pqkeygen. In the finished design an offline machine makes them (§5.3) |
 | handover and receipts | a key can't be moved (§10.1), and the board signs no proof of what it holds |
 | the board's certificate | nothing shows which board is answering |
-| rebuilding a lost part of the public tree | if the host loses the key's tree, it has to make it again from the name |
+| rebuilding a lost part of the public tree | if the host loses the key's tree, it has to make it again from the name. No command is made for doing that with a key of pqkeygen |
 
 The offline tool of §5.3 and §10.4 isn't written either. `solo-host` plays its part with fewer checks: for example, it orders a registration without proof that both boards hold the key.
 
 ## What nobody has seen yet
 
-- **The steps of [RUN.md](RUN.md) after step 14 haven't run on a real board.** Steps 2 to 14 have, and after them a local network with a patched Teku. Without a coin cell and unplugged for 15 minutes, the board lost its counter and froze, as it should. Untested there: a power cut in the middle of a write; the counter on a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; timing in any careful way.
+- **The numbered steps of [RUN.md](RUN.md) after step 14 haven't run on a real board.** Steps 2 to 14 have, and after them a local network with a patched Teku, the second time with keys from pqkeygen ([what ran](FIRST-RUN.md)). Without a coin cell and unplugged for 15 minutes, the board lost its counter and froze, as it should. Untested there: a power cut in the middle of a write; the counter on a coin cell; a damaged flash word reported by the chip itself; the stack depth of FINISH and of a block; timing in any careful way.
 - **The coin cell.** Whether the counter outlives an unplugged cable on a cell is read in the manual, not tried.
+
+## Importing a key made by pqkeygen
+
+`pq-import` takes trial keys of 2^21 to 2^26 leaves, for a network of your own. A full key (2^32 leaves) is refused.
+- **Opened on the host:** the keystore, its password and the seeds are in the host's memory, and the seeds cross USB in the clear.
+- **All checks are the host program's.** The board obeys any admin command, so a hostile host can import the same seeds without any marks.
+- **An old copy of the record of used leaves (EIP-8559), together with a new registry of imports, gets past the check for a second import.** Two boards would then use the same leaves. Keep no old copy.
+- **Nothing checks the network's values:** slot time, slots per epoch, genesis time and the computer's clock. Wrong ones can put the key's first epoch too low, and then it can sign twice for one duty.
+- **Nobody signs that record.** If the old signer signed something that isn't in it, the board can't know.
 
 ## Known faults
 

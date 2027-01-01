@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use lean_vrf::{VrfKey, VrfProof, VrfValue};
-use lean_xmss::internals::{self, chain_ends, key_values, node, wots_pk, ADRS_WOTS_PRF, V};
-use lean_xmss::LeanXmssExpandedSecretKey;
+use lean_xmss::internals::{self, chain_ends, key_values, node, wots_pk, ADRS_SURROGATE, ADRS_WOTS_PRF, V};
 use solo_api::records::{LeafRange, Network};
 use solo_api::wire::{Act, Fee};
 use solo_api::{KeyId, Node, PublicKey, H, N};
@@ -101,6 +100,31 @@ pub fn pubkey_bytes(pk: &PublicKey) -> [u8; 40] {
     out
 }
 
+/// Builds `tree.bin`, `top.bin` and `vrf.bin` from the two seeds. Gives the public key and the VRF root.
+/// `key.txt` is the caller's, written last.
+pub fn write_from_seeds(dir: &Path, xmss_seed: &[u8; 32], vrf_seed: &[u8; 32], b: u8, slots: RangeInclusive<u32>) -> Result<([u8; 40], VrfValue), Error> {
+    check_b(b)?;
+    let (first, last) = (u64::from(*slots.start()), u64::from(*slots.end()));
+    if first % BATCH != 0 || (last + 1) % BATCH != 0 {
+        return Err(Error::Bad(format!("the VRF range must consist of whole batches of {BATCH} slots")));
+    }
+    fs::create_dir_all(dir)?;
+    let last = u32::try_from(last).map_err(|_| Error::Bad("the last slot is above 2^32 - 1".into()))?;
+    let vrf = VrfKey::pruned(*vrf_seed, *slots.start()..=last).ok_or(Error::Bad("an empty VRF range".into()))?;
+    let slots = *slots.start()..=last;
+    let leaves = 1usize << b;
+    let p = key_values(xmss_seed, &(0..=leaves as u32 - 1)).0;
+    let tree = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(dir.join(TREE_FILE))?;
+    build_tree(&tree, &p, xmss_seed, b)?;
+    let (top, root) = top_nodes(xmss_seed, b, &p, &root_of(&tree, leaves)?);
+    fs::write(dir.join(TOP_FILE), top.as_flattened())?;
+    write_vrf(&mut File::create(dir.join(VRF_FILE))?, &vrf, slots)?;
+    for file in [TREE_FILE, TOP_FILE, VRF_FILE] {
+        File::open(dir.join(file))?.sync_all()?;
+    }
+    Ok((pubkey_bytes(&PublicKey { p, root }), vrf.root()))
+}
+
 /// Makes the key directory: `tree.bin`, `top.bin`, `vrf.bin`, then `key.txt` last, as the sign that all is there.
 /// Refuses a directory that holds a key or a transcript.
 pub fn keygen(dir: &Path, name: &str, b: u8, slots: RangeInclusive<u32>) -> Result<(), Error> {
@@ -118,21 +142,11 @@ pub fn keygen(dir: &Path, name: &str, b: u8, slots: RangeInclusive<u32>) -> Resu
             return Err(Error::Bad(format!("{} holds {file}: keygen never replaces a key or a transcript", dir.display())));
         }
     }
-    let seed = seed(name, b);
-    let last = u32::try_from(last).map_err(|_| Error::Bad("the last slot is above 2^32 - 1".into()))?;
-    let vrf = VrfKey::pruned(vrf_seed(name), *slots.start()..=last).ok_or(Error::Bad("an empty VRF range".into()))?;
-    let slots = *slots.start()..=last;
-    let leaves = 1usize << b;
-    let p = key_values(&seed, &(0..=leaves as u32 - 1)).0;
-    let tree = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(dir.join(TREE_FILE))?;
-    build_tree(&tree, &p, &seed, b)?;
-    let top = top_nodes(&seed, b, &p, &root_of(&tree, leaves)?)?;
-    fs::write(dir.join(TOP_FILE), top.0.as_flattened())?;
-    write_vrf(&mut File::create(dir.join(VRF_FILE))?, &vrf, slots)?;
+    let (pubkey, vrf_root) = write_from_seeds(dir, &seed(name, b), &vrf_seed(name), b, slots)?;
     let mut text = format!(
         "name={name}\nb={b}\npubkey={}\nvrf_root={}\nvrf_slots={} {}\n",
-        hex(&top.1),
-        hex(&vrf.root()),
+        hex(&pubkey),
+        hex(&vrf_root),
         first,
         last
     );
@@ -140,6 +154,28 @@ pub fn keygen(dir: &Path, name: &str, b: u8, slots: RangeInclusive<u32>) -> Resu
         text.push_str(&format!("range {} {} {}\n", i + 1, range.lo, range.hi));
     }
     fs::write(dir.join(KEY_FILE), text)?;
+    Ok(())
+}
+
+/// The `key.txt` of a directory that came from a keystore. Written last, as for a test key, and whole or not at all: an
+/// import that was cut goes on by whether it is there.
+pub fn write_keystore_key(dir: &Path, b: u8, pubkey: &[u8; 40], vrf_root: &VrfValue, range: LeafRange, network: &Network) -> Result<(), Error> {
+    let last = (1u32 << b) - 1;
+    let text = format!(
+        "source=keystore\nb={b}\npubkey={}\nvrf_root={}\nvrf_slots=0 {last}\nrange 1 {} {}\nchain_id={}\ngenesis_root={}\ngenesis_time={}\n",
+        hex(pubkey),
+        hex(vrf_root),
+        range.lo,
+        range.hi,
+        network.chain_id,
+        hex(&network.genesis_validators_root),
+        network.genesis_time
+    );
+    let (new, file) = (dir.join("key.txt.new"), dir.join(KEY_FILE));
+    fs::write(&new, text)?;
+    File::open(&new)?.sync_all()?;
+    fs::rename(&new, &file)?;
+    crate::sync_parent(&file)?;
     Ok(())
 }
 
@@ -226,20 +262,19 @@ fn leaf_hash(p: &[u8; N], seed: &[u8; 32], e: u32) -> Node {
     wots_pk(p, e, &chain_ends(p, e, &[0; V], &starts))
 }
 
-/// The nodes above level `b` and the public key, from one upstream signature at leaf 0. Harmless: the signature is
-/// thrown away and the key is a public test key. The check that they climb to the upstream root makes keygen fail
-/// rather than write a `top.bin` that isn't the key's.
-fn top_nodes(seed: &[u8; 32], b: u8, p: &[u8; N], level_b: &Node) -> Result<(Vec<Node>, [u8; 40]), Error> {
-    let sk = LeanXmssExpandedSecretKey::pruned(seed, u32::from(b)).ok_or(Error::Bad(format!("no tree of height {b}")))?;
-    let pk = sk.public_key();
-    let signature = lean_xmss::sign(&sk, &[0; 40], 0);
-    let top: Vec<Node> = internals::sig_path(&signature)[b as usize..].to_vec();
+/// The nodes above level `b` and the root they give. Leaf 0's path lies left at each of these levels, so the sibling is
+/// node 1, and a pruned key has no leaf under it: its value is the scheme's surrogate, SHAKE256(P | address | seed).
+fn top_nodes(seed: &[u8; 32], b: u8, p: &[u8; N], level_b: &Node) -> (Vec<Node>, Node) {
+    let b = usize::from(b);
+    let surrogate = |level: usize| {
+        let mut out = [0u8; N];
+        keccak256::shake256(&[p, &internals::adrs(ADRS_SURROGATE, 0, level as u32, 1), seed], &mut out);
+        out
+    };
+    let top: Vec<Node> = (b..H).map(surrogate).collect();
     // `path_fold` numbers the siblings from 1; the first of `top` is at level `b`.
-    let root = keccak256::path_fold(*level_b, 0, &top, |level, j, children| node(p, usize::from(b) + level, j as u32, children));
-    if root != *internals::pk_root(&pk) {
-        return Err(Error::Bad("the nodes above level b don't climb to the upstream root".into()));
-    }
-    Ok((top, pubkey_bytes(&PublicKey { p: *p, root: *internals::pk_root(&pk) })))
+    let root = keccak256::path_fold(*level_b, 0, &top, |level, j, children| node(p, b + level, j as u32, children));
+    (top, root)
 }
 
 /// `vrf.bin`: per secret batch of the range, the 22 upper siblings every slot of it shares.
@@ -263,6 +298,8 @@ pub struct Tree {
     vrf_slots: RangeInclusive<u32>,
     /// The three leaf ranges `key.txt` names; `None` for the tests' `b = 10`.
     ranges: Option<[LeafRange; 3]>,
+    /// Set when the directory came from a keystore: one range, and the network it is bound to.
+    imported: Option<(LeafRange, Network)>,
     tree: File,
     top: File,
     vrf: File,
@@ -317,21 +354,68 @@ fn read_node(file: &File, index: usize) -> Result<Node, Error> {
 }
 
 impl Tree {
-    /// Reads the header and checks the three files' sizes against it.
+    /// Reads the header and checks the three files' sizes against it. A test key and a keystore directory both.
     pub fn open(dir: &Path) -> Result<Self, Error> {
         let key = dir.join(KEY_FILE);
         let text = fs::read_to_string(&key).map_err(|e| Error::Bad(format!("{}: {e}", key.display())))?;
-        let b: u8 = field(&text, "b")?.parse().map_err(|_| Error::Bad("b isn't a number".into()))?;
+        if text.lines().any(|line| line.starts_with("source=")) {
+            return Self::open_keystore(dir, &text);
+        }
+        Self::open_test(dir, &text)
+    }
+
+    fn open_test(dir: &Path, text: &str) -> Result<Self, Error> {
+        let b: u8 = field(text, "b")?.parse().map_err(|_| Error::Bad("b isn't a number".into()))?;
         check_b(b)?;
-        let ranges = match range_lines(&text)? {
+        let ranges = match range_lines(text)? {
             parsed if parsed == ranges(b) => parsed,
             _ => return Err(Error::Bad(format!("{KEY_FILE}'s range lines aren't the three ranges b = {b} gives"))),
         };
         if text.lines().count() != if ranges.is_some() { 8 } else { 5 } {
             return Err(Error::Bad(format!("{KEY_FILE} has a line this host doesn't know")));
         }
+        Self::finish(dir, text, field(text, "name")?.to_string(), b, ranges, None)
+    }
+
+    fn open_keystore(dir: &Path, text: &str) -> Result<Self, Error> {
+        if field(text, "source")? != "keystore" {
+            return Err(Error::Bad(format!("{KEY_FILE}'s source isn't keystore")));
+        }
+        if text.lines().any(|line| line.starts_with("name=")) {
+            return Err(Error::Bad(format!("{KEY_FILE} of a keystore holds no name")));
+        }
+        let b: u8 = field(text, "b")?.parse().map_err(|_| Error::Bad("b isn't a number".into()))?;
+        check_b(b)?;
+        if !(21..=26).contains(&b) {
+            return Err(Error::Bad(format!("an imported key's b is 21 to 26, not {b}")));
+        }
+        let range = parse_range(
+            text.lines().find(|line| line.starts_with("range ")).ok_or_else(|| Error::Bad(format!("{KEY_FILE} needs one range line")))?,
+            1,
+        )
+        .ok_or_else(|| Error::Bad(format!("{KEY_FILE} has a range line that isn't 'range 1 <lo> <hi>'")))?;
+        if text.lines().filter(|line| line.starts_with("range ")).count() != 1 {
+            return Err(Error::Bad(format!("{KEY_FILE} of a keystore has one range line")));
+        }
+        if !range.fits(b) || range.hi != 1u64 << b {
+            return Err(Error::Bad(format!("{KEY_FILE}'s range doesn't run to the key's end")));
+        }
+        if text.lines().count() != 9 {
+            return Err(Error::Bad(format!("{KEY_FILE} has a line this host doesn't know")));
+        }
+        let chain_id: u64 = field(text, "chain_id")?.parse().map_err(|_| Error::Bad("chain_id isn't a number".into()))?;
+        let genesis_root: [u8; 32] = unhex(field(text, "genesis_root")?)
+            .filter(|v| v.len() == 32)
+            .and_then(|v| v.try_into().ok())
+            .ok_or_else(|| Error::Bad("genesis_root isn't 32 bytes of hex".into()))?;
+        let genesis_time: u64 = field(text, "genesis_time")?.parse().map_err(|_| Error::Bad("genesis_time isn't a number".into()))?;
+        let network = Network { genesis_validators_root: genesis_root, chain_id, genesis_time };
+        Self::finish(dir, text, String::new(), b, None, Some((range, network)))
+    }
+
+    fn finish(dir: &Path, text: &str, name: String, b: u8, ranges: Option<[LeafRange; 3]>, imported: Option<(LeafRange, Network)>) -> Result<Self, Error> {
         let bytes40 = |name: &str| -> Result<[u8; 40], Error> {
-            unhex(field(&text, name)?)
+            unhex(field(text, name)?)
                 .filter(|v| v.len() == 40)
                 .and_then(|v| v.try_into().ok())
                 .ok_or_else(|| Error::Bad(format!("{name} isn't 40 bytes of hex")))
@@ -340,10 +424,13 @@ impl Tree {
         let bytes = bytes40("pubkey")?;
         let (p, root) = bytes.split_at(N);
         let pubkey = PublicKey { p: as_node(p)?, root: as_node(root)? };
-        let (first, last) = field(&text, "vrf_slots")?
+        let (first, last) = field(text, "vrf_slots")?
             .split_once(' ')
             .and_then(|(f, l)| Some((f.parse::<u32>().ok()?, l.parse::<u32>().ok()?)))
             .ok_or_else(|| Error::Bad("vrf_slots is 'first last'".into()))?;
+        if imported.is_some() && (first != 0 || last != (1u32 << b) - 1) {
+            return Err(Error::Bad("an imported key's VRF slots are 0 to 2^b - 1".into()));
+        }
         let vrf_slots = first..=last;
         // key.txt is outside data: a last slot below the first is refused, not subtracted.
         let slots = u64::from(last).checked_sub(u64::from(first)).ok_or_else(|| Error::Bad("vrf_slots' last is below its first".into()))?;
@@ -354,12 +441,13 @@ impl Tree {
         sized(&vrf, batches as usize * UPPER_BYTES, VRF_FILE)?;
         Ok(Self {
             dir: dir.to_path_buf(),
-            name: field(&text, "name")?.to_string(),
+            name,
             b,
             pubkey,
             vrf_root: bytes40("vrf_root")?,
             vrf_slots,
             ranges,
+            imported,
             tree,
             top,
             vrf,
@@ -384,6 +472,21 @@ impl Tree {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Whether this directory came from a keystore.
+    pub fn from_keystore(&self) -> bool {
+        self.imported.is_some()
+    }
+
+    /// The one range of an imported key; `None` for a test key.
+    pub fn keystore_range(&self) -> Option<LeafRange> {
+        self.imported.map(|(range, _)| range)
+    }
+
+    /// The network an imported key is bound to; `None` for a test key.
+    pub fn keystore_network(&self) -> Option<Network> {
+        self.imported.map(|(_, network)| network)
     }
 
     pub fn pubkey(&self) -> &PublicKey {
@@ -448,20 +551,37 @@ impl Tree {
     /// ceiling, until `recover` (§5.3). `fee`: the key's first fee recipient and the time of the order that last set it
     /// (§7.1); `None`: the key signs no proposer preference until `set-fee`.
     pub fn import_act(&self, key: KeyId, which: u8, ceiling: Option<u64>, fee: Option<Fee>) -> Result<Act, Error> {
+        if self.from_keystore() {
+            return Err(Error::Bad("this directory came from a keystore: import it with pq-import".into()));
+        }
         let range = self.range(which)?;
-        Ok(Act::ImportTestKey {
-            key,
-            b: self.b,
-            range,
-            pubkey: self.pubkey,
-            vrf_root: self.vrf_root,
-            seed: seed(&self.name, self.b),
-            vrf_seed: vrf_seed(&self.name),
-            network: test_network(),
-            path: self.path(range.lo)?.1,
-            ceiling: ceiling.unwrap_or(0),
-            fee,
-            cold: ceiling.is_none(),
-        })
+        import_act_from_seeds(self, key, range, seed(&self.name, self.b), vrf_seed(&self.name), test_network(), ceiling, fee)
     }
+}
+
+/// The board's import act from the seeds and the network. `pq-import` uses this; a test key's `import_act` too.
+pub fn import_act_from_seeds(
+    tree: &Tree,
+    key: KeyId,
+    range: LeafRange,
+    seed: [u8; 32],
+    vrf_seed: [u8; 32],
+    network: Network,
+    ceiling: Option<u64>,
+    fee: Option<Fee>,
+) -> Result<Act, Error> {
+    Ok(Act::ImportTestKey {
+        key,
+        b: tree.b,
+        range,
+        pubkey: tree.pubkey,
+        vrf_root: tree.vrf_root,
+        seed,
+        vrf_seed,
+        network,
+        path: tree.path(range.lo)?.1,
+        ceiling: ceiling.unwrap_or(0),
+        fee,
+        cold: ceiling.is_none(),
+    })
 }

@@ -1,0 +1,14 @@
+{
+  "data": [
+    {
+      "pubkey": "0x3d1ec94cc3795de8326f496541fba4df6042cab57879a2b6d5a63b0c0369674d17af95ad4cea995a",
+      "signed_attestations": [],
+      "signed_blocks": [],
+      "used_leaf_ranges": []
+    }
+  ],
+  "metadata": {
+    "genesis_validators_root": "0x40b01ce19033d84fab5efe59e917a0e108f11154ea01c30303310a59a091cf22",
+    "interchange_format_version": "6"
+  }
+}

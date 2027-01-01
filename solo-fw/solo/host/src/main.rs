@@ -10,7 +10,7 @@ use solo_api::seams::DutyKind;
 use solo_api::wire::{self, Act, Fee};
 use solo_host::link::{Client, SerialPort};
 use solo_host::testkey::{self, Tree};
-use solo_host::{admin, cheat, duty, hex, link, pop, sign, unhex};
+use solo_host::{admin, cheat, duty, hex, link, pop, pqimport, sign, unhex};
 
 /// A failure: an error, or the report of a signature that couldn't be checked (exit code 1 either way).
 enum Fail {
@@ -49,7 +49,7 @@ macro_rules! errors {
     )*};
 }
 
-errors!(link::Error, testkey::Error, admin::Error, pop::Error);
+errors!(link::Error, testkey::Error, admin::Error, pop::Error, pqimport::Error);
 
 /// The arguments after the command: `--name value` taken out one at a time.
 struct Args(Vec<String>);
@@ -141,6 +141,7 @@ solo-host --port PATH extend --key K --epoch E | set-fee --key K --fee ADDRESS |
 solo-host --port PATH recover --key K --c-max E [--fee ADDRESS] | release (--dir D | --hash HEX) | raise --key K --epoch E\n\
 solo-host --port PATH pop --key K --dir D --chain-id N --bls HEX --threshold ETH --out FILE\n\
 solo-host pop-check --file F --dir D --chain-id N --bls HEX --threshold ETH\n\
+solo-host --port PATH pq-import --key K --keystore F --protection F --password-file F --chain-id N --genesis-root HEX --genesis-time N --registry F [--new-registry] --dir D --ceiling E [--fee A] --trial-key [--from-stopped-signer]\n\
 two boards must never get the same range of one key: each copy holds its own, 1, 2 or 3\n\
 ADDRESS is a fee recipient: 40 hex digits in either case, 0x allowed before them\n\
 --c-max is the highest epoch ever given to --ceiling or extend for this key on any board: too low a number lets two boards vote against each other\n\
@@ -197,6 +198,7 @@ fn run(args: Vec<String>) -> Result<(Vec<String>, u8), Fail> {
         "reset" => reset(args, &port)?,
         "cheat" => return cheat_command(args, &port),
         "pop" => pop_cmd(args, &port)?,
+        "pq-import" => pq_import(args, &port)?,
         _ => return Err(USAGE.to_string().into()),
     };
     Ok((lines, 0))
@@ -302,6 +304,27 @@ fn pop_args(args: &mut Args) -> Result<(PathBuf, u64, [u8; 48], u16), Fail> {
     let bls = pop::bls_of(&args.need::<String>("--bls")?)?;
     let threshold = pop::threshold_of(args.need("--threshold")?)?;
     Ok((dir, chain_id, bls, threshold))
+}
+
+fn pq_import(mut args: Args, port: &str) -> Result<Vec<String>, Fail> {
+    let parsed = pqimport::Args {
+        key: args.need("--key")?,
+        keystore: args.need("--keystore")?,
+        protection: args.need("--protection")?,
+        password_file: args.need("--password-file")?,
+        chain_id: args.need("--chain-id")?,
+        genesis_root: args.root("--genesis-root")?.ok_or("--genesis-root is needed, with no default")?,
+        genesis_time: args.need("--genesis-time")?,
+        registry: args.need("--registry")?,
+        new_registry: args.flag("--new-registry"),
+        dir: args.need("--dir")?,
+        ceiling: args.need("--ceiling")?,
+        fee: args.fee("--fee")?,
+        trial_key: args.flag("--trial-key"),
+        from_stopped_signer: args.flag("--from-stopped-signer"),
+    };
+    let mut client = args.connect(port)?;
+    Ok(pqimport::run(&mut client, &parsed, admin::signed_at(), None)?)
 }
 
 fn pop_cmd(mut args: Args, port: &str) -> Result<Vec<String>, Fail> {

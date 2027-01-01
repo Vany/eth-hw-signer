@@ -37,7 +37,7 @@ Where a part has no mark, it is [paper]. **Under review** means that the text ma
 | The stream | 7.6 | [paper]; the test firmware has an older form |
 | Permanent lock, boot stage | 4.3, 9.6 | [paper] |
 | Coin cell and its replacement | 4.2 | [paper] |
-| Importing a key made by pqkeygen | 5.4 | [paper] |
+| Importing a key made by pqkeygen | 5.4 | through the offline machine and the safe [paper]; short trial keys, opened on the host [board, test] |
 | Cluster | 12 | [paper], later |
 
 **Words used.** A **leaf** is one of the one-time keys inside a leanXMSS key. A **duty** is a message a validator signs: a vote, a block and so on. An **epoch** is 32 slots, 6.4 minutes on mainnet. **Izar** is the planned fork that brings leanXMSS; "the switch" means the same. **PQ Orbit** (EIP-8558) is the consensus design it uses. The **VRF** makes the random value a proposer puts into its block, the **reveal**. **`M`** is the 40-byte message that gets signed: the 32-byte signing root and 8 zero bytes. **`R`** is the randomizer of a signature and **`c`** the count that leads to it (7.3). A key's **marks** are the highest slots, epochs and leaves it has signed. To **burn** a leaf is to mark it used without a signature. **Flash** is the chip's permanent memory. The **host** is the computer the board is plugged into. The **operator** owns the keys. The **offline machine** is the operator's computer that never touches a network. The **safe** is where the operator keeps the keys offline. The **oracle** tells a board the epoch, the **vault** gives it its keys (section 9). A board's **package** is its validator keys, encrypted for that board alone. A **link key** is a secret that one board shares with one server. **pqkeygen** is another tool that makes leanXMSS keys. The **ceremony** sets up a board at the offline machine (5.2).
@@ -259,6 +259,7 @@ A key made by pqkeygen comes as an ERC-8519 keystore with its EIP-8559 record of
 - **Its registration** is signed by pqkeygen or in the ceremony. Its leaves are in the EIP-8559 file or in the journal, and the tool skips both.
 - **A key that has already signed duties elsewhere: under review.** The other signer would have to be stopped for good first. Its record isn't authenticated: if the old signer was made to sign ahead and the record doesn't show it, our board could sign a conflicting vote or use a leaf again.
 - **Copies exist outside the safe,** in the keystore and the mnemonic.
+- **What has run so far is less than this.** On 1 January 2027 our test program put short trial keys of pqkeygen (2^21 leaves) on a real board, and a patched Teku voted and proposed with eight of them: [what ran](../solo-fw/FIRST-RUN.md). The keys were opened on the host, not on an offline machine. Full keys of 2^32 leaves haven't been imported.
 
 ---
 

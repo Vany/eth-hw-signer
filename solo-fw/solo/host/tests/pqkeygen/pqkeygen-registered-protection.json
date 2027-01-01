@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "pubkey": "0x07139021aa44741f2a52620be563b046d65541023a1ae227fe347b6020aff8f1c8c6a872674fde82",
+      "signed_attestations": [],
+      "signed_blocks": [],
+      "used_leaf_ranges": [
+        {
+          "first": "17968",
+          "last": "17968"
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "genesis_validators_root": "0x40b01ce19033d84fab5efe59e917a0e108f11154ea01c30303310a59a091cf22",
+    "interchange_format_version": "6"
+  }
+}

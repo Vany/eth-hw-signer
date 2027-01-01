@@ -201,6 +201,21 @@ fn key_status_carries_the_boards_leaf_range() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Opens the transcript again after its holder was dropped. Another test of this program starts a process, and between fork
+/// and exec that child has a copy of every open file, the dropped lock too. No event tells when it is gone, so this tries
+/// again, for 2 s at most.
+fn reopened(dir: &Path) -> Transcript {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match Transcript::open(dir) {
+            Err(e) if e.to_string().contains("another solo-host or router uses this key directory") && std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            opened => return opened.expect("the lock is free after the holder is dropped"),
+        }
+    }
+}
+
 /// One held transcript over several duties: the same duty, a second message, the lock, a file changed from outside,
 /// and a sync that failed.
 #[test]
@@ -223,9 +238,7 @@ fn a_held_transcript_watches_the_file() {
     let refused = Transcript::open(&dir).err().expect("a second open is refused");
     assert!(refused.to_string().contains("another solo-host or router uses this key directory"), "{refused}");
     drop(held);
-    Transcript::open(&dir).expect("the lock is free after the first is dropped");
-
-    let mut held = Transcript::open(&dir).unwrap();
+    let mut held = reopened(&dir);
     held.ready().unwrap();
     let begins = lock(&b).counts[BEGIN as usize];
     let mut extra = std::fs::OpenOptions::new().append(true).open(dir.join(testkey::TRANSCRIPT)).unwrap();
@@ -237,7 +250,7 @@ fn a_held_transcript_watches_the_file() {
 
     drop(held);
     std::fs::write(dir.join(testkey::TRANSCRIPT), transcript(&dir).lines().filter(|l| !l.starts_with("MSG 99 ")).collect::<Vec<_>>().join("\n") + "\n").unwrap();
-    let mut held = Transcript::open(&dir).unwrap();
+    let mut held = reopened(&dir);
     held.ready().unwrap();
     let begins = lock(&b).counts[BEGIN as usize];
     std::fs::remove_file(dir.join(testkey::TRANSCRIPT)).unwrap();
@@ -246,7 +259,7 @@ fn a_held_transcript_watches_the_file() {
     assert_eq!(lock(&b).counts[BEGIN as usize], begins, "deleted: refuses before BEGIN");
 
     drop(held);
-    let mut held = Transcript::open(&dir).unwrap();
+    let mut held = reopened(&dir);
     held.ready().unwrap();
     extra = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(testkey::TRANSCRIPT)).unwrap();
     extra.write_all(format!("MSG 1 {}\n", solo_host::hex(&[4u8; 40])).as_bytes()).unwrap();
@@ -256,7 +269,7 @@ fn a_held_transcript_watches_the_file() {
 
     drop(held);
     std::fs::remove_file(dir.join(testkey::TRANSCRIPT)).ok();
-    let mut held = Transcript::open(&dir).unwrap();
+    let mut held = reopened(&dir);
     held.ready().unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
     let err = held.record_msg(0, &[6u8; 40]).unwrap_err();

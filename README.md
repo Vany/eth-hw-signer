@@ -33,9 +33,10 @@ Two kinds of signing firmware have run on a board, both with public test keys: t
 | Changing a board at an agreed epoch | | | ✓ |
 | The same signer as a program, where there is no board | | | ✓ |
 | Permanent lock, secure boot | | | ✓ |
-| Import of keys made by pqkeygen | | | ✓ |
+| Import of keys made by pqkeygen: trial keys, opened on the host | one board | ✓ | |
+| Import of full keys through the offline machine and the safe | | | ✓ |
 
-"One board" means runs on 1 January 2027, with test keys: the [first run](solo-fw/FIRST-RUN.md), and after it a local network. The second column is the test firmware in [`solo-fw/`](solo-fw/); what it lacks and what we know is wrong with it is in its [known gaps](solo-fw/KNOWN-GAPS.md). On that network a patched Teku signed through the model and then through the real board, and an unpatched Teku accepted its blocks and votes. That network used consensus-specs from before v1.7.5.
+"One board" means runs on 1 January 2027, with test keys: the [first run](solo-fw/FIRST-RUN.md), and after it a local network, the second time with keys made by pqkeygen. The second column is the test firmware in [`solo-fw/`](solo-fw/); what it lacks and what we know is wrong with it is in its [known gaps](solo-fw/KNOWN-GAPS.md). On that network a patched Teku signed through the model and then through the real board, and an unpatched Teku accepted its blocks and votes. That network used consensus-specs from before v1.7.5.
 
 On 1 January 2027 this firmware ran on a real board for the first time, with a test key. It signed an attestation, a block and its envelope, refused all 13 of our attempts to cheat it, and kept its records through a software reset: [the first run](solo-fw/FIRST-RUN.md).
 

@@ -6,8 +6,13 @@
 pub mod admin;
 pub mod cheat;
 pub mod duty;
+pub mod keystore;
+pub mod leaves;
 pub mod link;
 pub mod pop;
+pub mod pqimport;
+pub mod protection;
+pub mod registry;
 pub mod search;
 pub mod sign;
 pub mod testkey;
@@ -24,4 +29,19 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     bytes.chunks_exact(2).map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok()).collect()
+}
+
+/// Makes a file's name last through a power cut: its directory is synced. A bare file name lies in `.`.
+pub(crate) fn sync_parent(path: &std::path::Path) -> std::io::Result<()> {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    std::fs::File::open(dir)?.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    /// A test runs in the crate's directory, so this is a file beside it, named as a person types it.
+    #[test]
+    fn a_bare_file_name_has_a_directory_to_sync() {
+        super::sync_parent(std::path::Path::new("Cargo.toml")).unwrap();
+    }
 }
