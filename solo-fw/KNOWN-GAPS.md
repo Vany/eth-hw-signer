@@ -44,7 +44,9 @@ The offline tool of §5.3 and §10.4 isn't written either. `solo-host` plays its
 
 ## Importing a key made by pqkeygen
 
-`pq-import` takes trial keys of 2^21 to 2^26 leaves, for a network of your own. A full key (2^32 leaves) is refused.
+`pq-import` takes trial keys of 2^21 to 2^26 leaves and trial keys of full size, 2^32, for a network of your own.
+- **A full key ends early:** the host makes 2^22 leaves of its tree and 2^23 slots of its VRF tree, about three years at 12 seconds a slot. The board gets only those leaves, and after the last of those slots the key signs no block. No command makes the next part: the record of used leaves (EIP-8559) lists all the rest of the key as taken, so that no second board gets it.
+- **Leaves are counted up from 2^20,** not taken by epoch as in [today's specification](../docs/specification.md) (6.1).
 - **Opened on the host:** the keystore, its password and the seeds are in the host's memory, and the seeds cross USB in the clear.
 - **All checks are the host program's.** The board obeys any admin command, so a hostile host can import the same seeds without any marks.
 - **An old copy of the record of used leaves (EIP-8559), together with a new registry of imports, gets past the check for a second import.** Two boards would then use the same leaves. Keep no old copy.

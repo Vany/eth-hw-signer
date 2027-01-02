@@ -17,11 +17,13 @@ use solo_api::seams::{Anchor, Register, Retained, Store, Tick};
 use solo_api::wire::{self, MAX_REPLY};
 use solo_api::Refusal;
 use solo_host::admin;
+use solo_host::duty;
+use solo_host::leaves::choose;
 use solo_host::link::{Client, Port};
 use solo_host::pqimport::{self, Args, Cut};
 use solo_host::registry::Registry;
 use solo_host::sign;
-use solo_host::testkey::Tree;
+use solo_host::testkey::{Tree, Window};
 use solo_duty::IzarDuties;
 use solo_lean::LeanXmss;
 use solo_signer::{Parts, Platform, Signer};
@@ -319,6 +321,7 @@ fn args(case: &Case, new_registry: bool) -> Args {
         fee: Some(FEE),
         trial_key: true,
         from_stopped_signer: false,
+        window: solo_host::testkey::Window::default(),
     }
 }
 
@@ -643,11 +646,406 @@ fn refusals_before_the_tree() {
 #[test]
 fn choose_and_leaves() {
     use solo_host::leaves::choose;
-    let r = choose(&[], 21).unwrap();
+    let r = choose(&[], 21, 0).unwrap();
     assert_eq!((r.lo, r.hi), (solo_api::GENERAL_START, 1 << 21));
-    let r = choose(&[(17968, 17968)], 21).unwrap();
+    let r = choose(&[(17968, 17968)], 21, 0).unwrap();
     assert_eq!(r.lo, solo_api::GENERAL_START);
-    let r = choose(&[(1 << 20, (1 << 20) + 10)], 21).unwrap();
+    let r = choose(&[(1 << 20, (1 << 20) + 10)], 21, 0).unwrap();
     assert_eq!(r.lo, (1 << 20) + 11);
-    assert!(choose(&[(1 << 21, 1 << 21)], 21).is_err());
+    assert!(choose(&[(1 << 21, 1 << 21)], 21, 0).is_err());
+    let r = choose(&[], 32, 1 << 14).unwrap();
+    assert_eq!((r.lo, r.hi), (solo_api::GENERAL_START, u64::from(solo_api::GENERAL_START) + (1 << 14)));
+    let r = choose(&[(1 << 20, u32::MAX - 2000)], 32, 1 << 22).unwrap();
+    assert_eq!((r.lo, r.hi), (u32::MAX - 1999, 1 << 32));
+    assert!(choose(&[(1 << 20, u32::MAX - 1000)], 32, 1 << 22).is_err());
+}
+
+const FULL_WINDOW: Window = Window { leaves: 1 << 14, slots: 1 << 17 };
+
+fn full_args(case: &Case, new_registry: bool) -> Args {
+    let mut a = args(case, new_registry);
+    a.window = FULL_WINDOW;
+    a
+}
+
+fn shake40(parts: &[&[u8]]) -> [u8; 40] {
+    let mut out = [0u8; 40];
+    keccak256::shake256(parts, &mut out);
+    out
+}
+
+fn made_up_node20(j: u32) -> [u8; 20] {
+    let mut n = [0u8; 20];
+    n[..4].copy_from_slice(&j.to_le_bytes());
+    n
+}
+
+fn made_up_node40(j: u32) -> [u8; 40] {
+    let mut n = [0u8; 40];
+    n[..4].copy_from_slice(&j.to_le_bytes());
+    n
+}
+
+/// The crate's leaf hash: SHAKE256 starts, then the one-time public key.
+fn xmss_leaf(p: &[u8; 20], seed: &[u8; 32], e: u32) -> [u8; 20] {
+    use lean_xmss::internals::{adrs, chain_ends, wots_pk, ADRS_WOTS_PRF, V};
+    let mut starts = [[0u8; 20]; V];
+    keccak256::shake256(&[p, &adrs(ADRS_WOTS_PRF, e, 0, 0), seed], starts.as_flattened_mut());
+    wots_pk(p, e, &chain_ends(p, e, &[0; V], &starts))
+}
+
+fn xmss_subtree_top(p: &[u8; 20], seed: &[u8; 32], sub: u64) -> [u8; 20] {
+    use lean_xmss::internals::node;
+    let first = (sub << 13) as u32;
+    let mut level: Vec<[u8; 20]> = (0..1u32 << 13).map(|k| xmss_leaf(p, seed, first + k)).collect();
+    for lev in 1..=13 {
+        let mut next = Vec::with_capacity(level.len() / 2);
+        for j in 0..level.len() / 2 {
+            let global = (first >> lev) + j as u32;
+            next.push(node(p, lev, global, &[level[2 * j], level[2 * j + 1]]));
+        }
+        level = next;
+    }
+    level[0]
+}
+
+fn fold_xmss(p: &[u8; 20], level13: &[[u8; 20]]) -> [u8; 20] {
+    use lean_xmss::internals::node;
+    let mut nodes = level13.to_vec();
+    for level in 14..=32 {
+        let mut next = Vec::with_capacity(nodes.len() / 2);
+        for j in 0..nodes.len() / 2 {
+            next.push(node(p, level, j as u32, &[nodes[2 * j], nodes[2 * j + 1]]));
+        }
+        nodes = next;
+    }
+    nodes[0]
+}
+
+fn vrf_secrets(seed: &[u8; 32], start: u64, n: usize) -> Vec<[u8; 40]> {
+    let mut out = Vec::with_capacity(n);
+    let mut slot = start;
+    while out.len() < n {
+        let batch = slot >> 10;
+        let mut stream = vec![0u8; 1024 * 40];
+        keccak256::shake256(&[b"VRF_SECRET", seed, &batch.to_le_bytes()], &mut stream);
+        let from = (slot & 1023) as usize;
+        for i in from..1024 {
+            if out.len() == n {
+                break;
+            }
+            out.push(stream[i * 40..(i + 1) * 40].try_into().unwrap());
+            slot += 1;
+        }
+    }
+    out
+}
+
+fn vrf_subtree_top(seed: &[u8; 32], index: u64) -> [u8; 40] {
+    let start = index << 16;
+    let secrets = vrf_secrets(seed, start, 1 << 16);
+    let mut level: Vec<[u8; 40]> = secrets
+        .iter()
+        .enumerate()
+        .map(|(k, secret)| shake40(&[b"VRF_LEAF", secret, &(start + k as u64).to_le_bytes()]))
+        .collect();
+    while level.len() > 1 {
+        level = level.as_chunks::<2>().0.iter().map(|p| shake40(&[&p[0], &p[1]])).collect();
+    }
+    level[0]
+}
+
+fn fold_vrf(level16: &[[u8; 40]]) -> [u8; 40] {
+    let mut nodes = level16.to_vec();
+    while nodes.len() > 1 {
+        nodes = nodes.as_chunks::<2>().0.iter().map(|p| shake40(&[&p[0], &p[1]])).collect();
+    }
+    nodes[0]
+}
+
+fn write_cache(path: &Path, level: u8, nodes: &[u8]) {
+    let mut out = vec![1, level];
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&u32::MAX.to_le_bytes());
+    out.extend_from_slice(nodes);
+    fs::write(path, out).unwrap();
+}
+
+fn hex40(bytes: &[u8; 40]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A height-32 keystore from the fresh fixture's seeds, with made-up caches whose window nodes are the true ones.
+/// `at`: the first node of level 16 in the slot window. `wrong`: nodes of the window left made-up, in the tree and in the VRF tree.
+fn setup_full(tag: &str, used: &[(u32, u32)], at: u64, wrong: (Option<usize>, Option<usize>)) -> Case {
+    let case = setup(tag, "fresh");
+    if !used.is_empty() {
+        let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&case.protection).unwrap()).unwrap();
+        v["data"][0]["used_leaf_ranges"] = serde_json::json!(used.iter().map(|&(first, last)| serde_json::json!({"first": first.to_string(), "last": last.to_string()})).collect::<Vec<_>>());
+        fs::write(&case.protection, v.to_string()).unwrap();
+    }
+    let text = fs::read_to_string(&case.keystore).unwrap();
+    let opened = solo_host::keystore::parse(&text).unwrap().open(PASSWORD.trim_end()).unwrap();
+    let account = *opened.account_seed;
+    let xmss_seed = *opened.xmss_seed;
+    let vrf_seed = *opened.vrf_seed;
+    let p = lean_xmss::internals::key_values(&xmss_seed, &(0..=u32::MAX)).0;
+    let range = choose(used, 32, FULL_WINDOW.leaves).unwrap();
+    let mut xmss = (0..1u32 << 19).map(made_up_node20).collect::<Vec<_>>();
+    for sub in (u64::from(range.lo) >> 13)..=((range.hi - 1) >> 13) {
+        xmss[sub as usize] = xmss_subtree_top(&p, &xmss_seed, sub);
+    }
+    if let Some(sub) = wrong.0 {
+        xmss[sub] = made_up_node20(sub as u32);
+    }
+    let root = fold_xmss(&p, &xmss);
+    let mut vrf = (0..1u32 << 16).map(made_up_node40).collect::<Vec<_>>();
+    // Slot 0 and slot 2^32-1: the library opens the first and last slot of the cache.
+    for index in [0u64, (1 << 16) - 1] {
+        vrf[index as usize] = vrf_subtree_top(&vrf_seed, index);
+    }
+    for index in at..at + (FULL_WINDOW.slots >> 16) {
+        vrf[index as usize] = vrf_subtree_top(&vrf_seed, index);
+    }
+    if let Some(index) = wrong.1 {
+        vrf[index] = made_up_node40(index as u32);
+    }
+    let vrf_root = fold_vrf(&vrf);
+    let mut pubkey = [0u8; 40];
+    pubkey[..20].copy_from_slice(&p);
+    pubkey[20..].copy_from_slice(&root);
+    fs::write(
+        &case.keystore,
+        cheap(&text, account, PASSWORD.trim_end(), |v| {
+            v["xmss_log_lifetime"] = 32.into();
+            v["vrf_log_lifetime"] = 32.into();
+            v["pubkey"] = hex40(&pubkey).into();
+            v["vrf_root"] = hex40(&vrf_root).into();
+        }),
+    )
+    .unwrap();
+    let mut list: serde_json::Value = serde_json::from_str(&fs::read_to_string(&case.protection).unwrap()).unwrap();
+    list["data"][0]["pubkey"] = format!("0x{}", hex40(&pubkey)).into();
+    fs::write(&case.protection, list.to_string()).unwrap();
+    write_cache(&case.keystore.with_extension("xmsscache"), 13, xmss.as_flattened());
+    write_cache(&case.keystore.with_extension("vrfcache"), 16, vrf.as_flattened());
+    case
+}
+
+fn nothing_written(client: &mut Client<BoardPort>, case: &Case) {
+    assert!(!case.registry.exists() || fs::read_to_string(&case.registry).unwrap().is_empty(), "no registry line");
+    assert!(!case.dir.exists(), "no directory");
+    assert!(admin::key_status(client, 0).is_err(), "nothing on the board");
+}
+
+#[test]
+fn a_full_key_imports_and_signs() {
+    let case = setup_full("full", &[], 5, (None, None));
+    let (_board, mut client) = provisioned();
+    // 5 * 2^16 slots on: epoch 10242 now, and the slot window begins at node 5 of level 16.
+    let now = NOW + 12 * 5 * (1 << 16);
+    let lines = pqimport::run(&mut client, &full_args(&case, true), now, None).expect("import");
+    assert!(lines.iter().any(|l| l.contains("ends with leaf 1064959 and, for blocks, with slot 458751")), "{lines:?}");
+    let tree = Tree::open(&case.dir).unwrap();
+    assert_eq!(tree.b(), 32);
+    let range = tree.keystore_range().unwrap();
+    assert_eq!(range.lo, solo_api::GENERAL_START);
+    assert_eq!(range.hi, u64::from(solo_api::GENERAL_START) + FULL_WINDOW.leaves);
+    let status = admin::key_status(&mut client, 0).unwrap();
+    assert_eq!(status.next_leaf, solo_api::GENERAL_START);
+    let (source, target) = (10244, 10245);
+    let body = duty::attestation_body(target * 32, source, target, &duty::attestation_root(source, target));
+    let vote = sign::sign(&mut client, &tree, 0, 0, &body).expect("attest");
+    assert_eq!(vote.e, 1 << 20);
+    let slot = target as u32 * 32;
+    let root = duty::slot_root(1, slot.into());
+    let (old_mix, nodes) = duty::made_up_mix_and_nodes(&root);
+    let block = duty::block_body(slot.into(), &root, &old_mix, &nodes, &tree.upper(slot).unwrap());
+    let (signed, written) = duty::sign_block(&mut client, &tree, 0, &block).expect("block");
+    written.expect("last-block.bin");
+    assert_eq!(signed.e, (1 << 20) + 1);
+    let (envelope, _) = duty::sign_envelope(&mut client, &tree, 0, None, None).expect("envelope");
+    assert_eq!(envelope.e, (1 << 20) + 2);
+    let listed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&case.protection).unwrap()).unwrap();
+    let ranges = listed["data"][0]["used_leaf_ranges"].as_array().unwrap();
+    assert_eq!(ranges.len(), 1, "{listed}");
+    assert_eq!(ranges[0]["first"], range.lo.to_string());
+    assert_eq!(ranges[0]["last"], u32::MAX.to_string(), "to the key's end, not the window's");
+}
+
+/// The rest of a full key outside the window isn't free for a second board: neither after an import nor beside one.
+#[test]
+fn a_second_import_of_a_full_key_is_refused() {
+    let case = setup_full("full-second", &[], 0, (None, None));
+    let (_first, mut first) = provisioned();
+    let (_second, mut second) = provisioned_as("another serial");
+    let other = |word: bool| {
+        let mut a = full_args(&case, true);
+        (a.registry, a.dir, a.from_stopped_signer) = (case.registry.with_extension("second"), case.dir.with_extension("second"), word);
+        a
+    };
+    // Both began before either wrote its leaves; the first one to write them has them.
+    assert_eq!(pqimport::run(&mut second, &other(false), NOW, Some(Cut::AfterRegistry)).unwrap_err().to_string(), "cut");
+    assert_eq!(pqimport::run(&mut first, &full_args(&case, true), NOW, Some(Cut::AfterProtection)).unwrap_err().to_string(), "cut");
+    for word in [false, true] {
+        let mut a = other(word);
+        a.new_registry = false;
+        let err = pqimport::run(&mut second, &a, NOW, None).unwrap_err().to_string();
+        assert!(err.contains("another import has taken them"), "{err}");
+        // And one that begins only now.
+        let mut a = other(word);
+        (a.registry, a.dir) = (case.registry.with_extension("third"), case.dir.with_extension("third"));
+        let err = pqimport::run(&mut second, &a, NOW, None).unwrap_err().to_string();
+        assert!(err.contains("fewer than 1024 leaves"), "{err}");
+        let _ = fs::remove_file(&a.registry);
+    }
+    pqimport::run(&mut first, &full_args(&case, false), NOW, None).expect("the first goes on");
+}
+
+/// A leaf another signer used above the window, after the import began: the rest of the key isn't ours any more.
+#[test]
+fn a_leaf_used_above_the_window_since_the_first_run_is_refused() {
+    let case = setup_full("full-above", &[], 0, (None, None));
+    let (_board, mut client) = provisioned();
+    assert_eq!(pqimport::run(&mut client, &full_args(&case, true), NOW, Some(Cut::AfterRegistry)).unwrap_err().to_string(), "cut");
+    let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&case.protection).unwrap()).unwrap();
+    v["data"][0]["used_leaf_ranges"] = serde_json::json!([{ "first": "9000000", "last": "9000000" }]);
+    fs::write(&case.protection, v.to_string()).unwrap();
+    let mut a = full_args(&case, false);
+    a.from_stopped_signer = true;
+    let err = pqimport::run(&mut client, &a, NOW, None).unwrap_err().to_string();
+    assert!(err.contains("another signer or another import"), "{err}");
+}
+
+/// Caches that lead to the keystore's roots, but not from its seeds: the trees built from the seeds don't meet them.
+#[test]
+fn caches_of_another_seed_are_refused() {
+    for (tag, wrong, what) in [
+        ("full-seed", (Some((1usize << 7) + 1), None), "subtree 129 doesn't lead to the cached node"),
+        ("full-vrf-seed", (None, Some(1usize)), "slot 65536 doesn't lead to the root"),
+    ] {
+        let case = setup_full(tag, &[], 0, wrong);
+        let (_board, mut client) = provisioned();
+        let err = pqimport::run(&mut client, &full_args(&case, true), NOW, None).unwrap_err().to_string();
+        // Several batches of the same subtree fail; any of them may be the one named.
+        let named = err.contains(what) || (wrong.1.is_some() && err.contains("doesn't lead to the root"));
+        assert!(named, "{what}: {err}");
+        assert!(admin::key_status(&mut client, 0).is_err() && !case.dir.join("key.txt").exists());
+    }
+}
+
+#[test]
+fn the_slot_window_begins_with_the_epoch_and_ends_with_the_tree() {
+    let mut schedule = Schedule { entries: [None; solo_api::MAX_FORKS] };
+    schedule.entries[0] = Some(ForkEntry { epoch: 0, version: [1, 0, 0, 0], slot_ms: 12_000, slots_per_epoch: 8, pq: true });
+    schedule.entries[1] = Some(ForkEntry { epoch: 10, version: [2, 0, 0, 0], slot_ms: 12_000, slots_per_epoch: 16, pq: false });
+    for epoch in 1..30 {
+        let slot = pqimport::first_slot_of(epoch, &schedule).unwrap();
+        assert_eq!((solo_duty::epoch_of(&schedule, slot).ok(), solo_duty::epoch_of(&schedule, slot - 1).ok()), (Some(epoch), Some(epoch - 1)));
+    }
+    let window = |slot: u64| pqimport::slot_window(5 + slot / 16, &schedule, FULL_WINDOW);
+    assert_eq!(window(0).unwrap(), 0..=131071);
+    assert_eq!(window(1 << 16).unwrap(), 1 << 16..=(3 << 16) - 1);
+    assert_eq!(window((1 << 32) - 16).unwrap(), (65535 << 16)..=u32::MAX);
+    assert!(window(1 << 32).is_err());
+}
+
+#[test]
+fn a_flipped_cache_or_a_bad_header_is_refused_and_nothing_is_written() {
+    let case = setup_full("full-bad", &[], 0, (None, None));
+    let (_board, mut client) = provisioned();
+    let xmss = case.keystore.with_extension("xmsscache");
+    let vrf = case.keystore.with_extension("vrfcache");
+    let refuse = |client: &mut Client<BoardPort>, case: &Case, needle: &str| {
+        let err = pqimport::run(client, &full_args(case, true), NOW, None).unwrap_err().to_string();
+        assert!(err.contains(needle), "{needle}: {err}");
+        nothing_written(client, case);
+        let _ = fs::remove_file(&case.registry);
+    };
+    let flip = |path: &Path, at: usize| {
+        let mut bytes = fs::read(path).unwrap();
+        bytes[at] ^= 1;
+        fs::write(path, bytes).unwrap();
+    };
+    // Node 0 of each cache is outside the leaf window; node 2 of the VRF cache is outside the slot window.
+    let good_xmss = fs::read(&xmss).unwrap();
+    let good_vrf = fs::read(&vrf).unwrap();
+    flip(&xmss, 10);
+    refuse(&mut client, &case, "the tree cache isn't this key's");
+    fs::write(&xmss, &good_xmss).unwrap();
+    flip(&vrf, 10 + 2 * 40);
+    refuse(&mut client, &case, "the VRF cache isn't this key's");
+    fs::write(&vrf, &good_vrf).unwrap();
+    for (path, good) in [(&xmss, &good_xmss), (&vrf, &good_vrf)] {
+        for (at, what) in [(0, "version 0"), (1, ": level"), (2, "first index 1"), (6, "last index 4294967294")] {
+            flip(path, at);
+            refuse(&mut client, &case, what);
+            fs::write(path, good).unwrap();
+        }
+    }
+    fs::write(&xmss, &good_xmss[..good_xmss.len() - 1]).unwrap();
+    refuse(&mut client, &case, "bytes");
+    fs::write(&xmss, &good_xmss).unwrap();
+    fs::remove_file(&xmss).unwrap();
+    refuse(&mut client, &case, "xmsscache");
+}
+
+#[test]
+fn used_leaves_that_end_unaligned_give_an_unaligned_lo_and_its_path() {
+    let last = solo_api::GENERAL_START + 100;
+    let case = setup_full("full-unaligned", &[(solo_api::GENERAL_START, last)], 0, (None, None));
+    let (_board, mut client) = provisioned();
+    let mut a = full_args(&case, true);
+    a.from_stopped_signer = true;
+    pqimport::run(&mut client, &a, NOW, None).expect("import");
+    let tree = Tree::open(&case.dir).unwrap();
+    let range = tree.keystore_range().unwrap();
+    assert_eq!(range.lo, last + 1);
+    assert_ne!(range.lo % (1 << 13), 0);
+    tree.path(range.lo).expect("the unaligned lo climbs");
+}
+
+#[test]
+fn a_full_key_cut_after_the_registry_or_the_trees_goes_on() {
+    let case = setup_full("full-cuts", &[], 0, (None, None));
+    let (_board, mut client) = provisioned();
+    assert_eq!(pqimport::run(&mut client, &full_args(&case, true), NOW, Some(Cut::AfterRegistry)).unwrap_err().to_string(), "cut");
+    assert_eq!(pqimport::run(&mut client, &full_args(&case, false), NOW, Some(Cut::AfterTrees)).unwrap_err().to_string(), "cut");
+    assert_eq!(pqimport::run(&mut client, &full_args(&case, false), NOW, Some(Cut::AfterKeyTxt)).unwrap_err().to_string(), "cut");
+    // 2^16 slots later the window would begin one step on; the directory keeps the one it was made with.
+    let lines = pqimport::run(&mut client, &full_args(&case, false), NOW + 12 * (1 << 16), None).expect("goes on");
+    assert!(lines.iter().any(|l| l.contains("with slot 131071")), "{lines:?}");
+    assert_eq!(admin::key_status(&mut client, 0).unwrap().ceiling, CEILING);
+}
+
+#[test]
+fn heights_27_and_31_are_refused() {
+    let case = setup("full-height", "fresh");
+    let text = fs::read_to_string(&case.keystore).unwrap();
+    let account = *solo_host::keystore::parse(&text).unwrap().open(PASSWORD.trim_end()).unwrap().account_seed;
+    let (_board, mut client) = provisioned();
+    for b in [27u8, 31] {
+        fs::write(
+            &case.keystore,
+            cheap(&text, account, PASSWORD.trim_end(), |v| {
+                v["xmss_log_lifetime"] = b.into();
+                v["vrf_log_lifetime"] = b.into();
+            }),
+        )
+        .unwrap();
+        let err = import(&mut client, &case, true, NOW, None).unwrap_err();
+        assert!(err.contains(&format!("the key height is {b}: pq-import takes 21 to 26, or a full key of 32")), "{err}");
+    }
+}
+
+#[test]
+fn a_full_keys_directory_ends_with_its_window() {
+    let case = setup_full("full-end", &[], 0, (None, None));
+    let (_board, mut client) = provisioned();
+    pqimport::run(&mut client, &full_args(&case, true), NOW, None).expect("import");
+    let tree = Tree::open(&case.dir).unwrap();
+    let range = tree.keystore_range().unwrap();
+    tree.path((range.hi - 1) as u32).expect("the last leaf of the window");
+    let err = tree.path(range.hi as u32).err().unwrap().to_string();
+    assert!(err.contains("outside the leaves this directory has: 1048576..1064960"), "{err}");
 }

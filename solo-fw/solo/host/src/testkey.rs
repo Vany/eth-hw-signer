@@ -6,9 +6,10 @@ use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use lean_vrf::{VrfKey, VrfProof, VrfValue};
+use lean_vrf::{verify_vrf_proof, VrfKey, VrfProof, VrfValue};
 use lean_xmss::internals::{self, chain_ends, key_values, node, wots_pk, ADRS_SURROGATE, ADRS_WOTS_PRF, V};
 use solo_api::records::{LeafRange, Network};
 use solo_api::wire::{Act, Fee};
@@ -19,6 +20,8 @@ use crate::{hex, unhex};
 /// The tree height the library also allows, for the tests; the command line takes 21 to 26, as the duty leaves
 /// start at `GENERAL_START = 2^20` (ERC-8570 GENERAL).
 pub const B_TEST: u8 = 10;
+/// A full key of pqkeygen: `2^32` leaves. `pq-import` takes it; `keygen` does not.
+pub const B_FULL: u8 = 32;
 /// Slots per VRF secret batch, and per record of `vrf.bin`.
 const BATCH: u64 = 1024;
 /// The upper siblings a block body carries: levels 10 to 31.
@@ -32,6 +35,30 @@ const VRF_FILE: &str = "vrf.bin";
 pub const TRANSCRIPT: &str = "transcript.txt";
 /// Nodes per buffer: each thread writes its own slice of it.
 const CHUNK: usize = 1 << 16;
+/// A full key's `tree.bin` holds subtrees of this many leaves, levels 0 to 13.
+const SUBTREE_LOG: u32 = 13;
+const SUBTREE_LEAVES: usize = 1 << SUBTREE_LOG;
+const SUBTREE_NODES: usize = (1 << 14) - 1;
+/// Level 13 of a full tree: `2^19` nodes.
+const XMSS_CACHE_NODES: usize = 1 << 19;
+/// `top.bin` of a full key: levels 13 to 31.
+const TOP_NODES: usize = (1 << 20) - 2;
+/// A full VRF cache is level 16, `2^16` nodes; the first slot of a window is aligned to that.
+pub const VRF_ALIGN: u64 = 1 << 16;
+
+/// How many leaves and VRF slots a full key's directory holds. Short keys ignore it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub leaves: u64,
+    pub slots: u64,
+}
+
+impl Default for Window {
+    /// 16 leaves an epoch for 3.2 years; 3.2 years of 12-second slots.
+    fn default() -> Self {
+        Self { leaves: 1 << 22, slots: 1 << 23 }
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -159,12 +186,13 @@ pub fn keygen(dir: &Path, name: &str, b: u8, slots: RangeInclusive<u32>) -> Resu
 
 /// The `key.txt` of a directory that came from a keystore. Written last, as for a test key, and whole or not at all: an
 /// import that was cut goes on by whether it is there.
-pub fn write_keystore_key(dir: &Path, b: u8, pubkey: &[u8; 40], vrf_root: &VrfValue, range: LeafRange, network: &Network) -> Result<(), Error> {
-    let last = (1u32 << b) - 1;
+pub fn write_keystore_key(dir: &Path, b: u8, pubkey: &[u8; 40], vrf_root: &VrfValue, range: LeafRange, network: &Network, slots: RangeInclusive<u32>) -> Result<(), Error> {
     let text = format!(
-        "source=keystore\nb={b}\npubkey={}\nvrf_root={}\nvrf_slots=0 {last}\nrange 1 {} {}\nchain_id={}\ngenesis_root={}\ngenesis_time={}\n",
+        "source=keystore\nb={b}\npubkey={}\nvrf_root={}\nvrf_slots={} {}\nrange 1 {} {}\nchain_id={}\ngenesis_root={}\ngenesis_time={}\n",
         hex(pubkey),
         hex(vrf_root),
+        slots.start(),
+        slots.end(),
         range.lo,
         range.hi,
         network.chain_id,
@@ -177,6 +205,100 @@ pub fn write_keystore_key(dir: &Path, b: u8, pubkey: &[u8; 40], vrf_root: &VrfVa
     fs::rename(&new, &file)?;
     crate::sync_parent(&file)?;
     Ok(())
+}
+
+/// One subtree of a full key: levels 0 to 13, `2^14 - 1` nodes. `first` is the subtree's first leaf.
+fn build_subtree(p: &[u8; N], seed: &[u8; 32], first: u32) -> Vec<Node> {
+    let mut nodes = vec![[0u8; N]; SUBTREE_NODES];
+    for (k, out) in nodes.iter_mut().enumerate().take(SUBTREE_LEAVES) {
+        *out = leaf_hash(p, seed, first + k as u32);
+    }
+    for level in 1..=13 {
+        let count = SUBTREE_LEAVES >> level;
+        for j in 0..count {
+            let left = nodes[node_index(13, level - 1, 2 * j) as usize];
+            let right = nodes[node_index(13, level - 1, 2 * j + 1) as usize];
+            let global = (first >> level) + j as u32;
+            nodes[node_index(13, level, j) as usize] = node(p, level, global, &[left, right]);
+        }
+    }
+    nodes
+}
+
+/// Levels 13 to 32 of a full key's tree over its level 13, level after level; the root is the last node.
+pub fn full_upper(p: &[u8; N], level13: &[Node]) -> Result<Vec<Node>, Error> {
+    if level13.len() != XMSS_CACHE_NODES {
+        return Err(Error::Bad(format!("the tree cache has {} nodes, not {XMSS_CACHE_NODES}", level13.len())));
+    }
+    let mut nodes = Vec::with_capacity(TOP_NODES + 1);
+    nodes.extend_from_slice(level13);
+    for level in 14..=H {
+        for j in 0..1usize << (H - level) {
+            let left = top_index(level - 1, 2 * j);
+            nodes.push(node(p, level, j as u32, &[nodes[left], nodes[left + 1]]));
+        }
+    }
+    Ok(nodes)
+}
+
+/// `tree.bin`, `top.bin` and `vrf.bin` of a full key, from the seed, `full_upper` and the VRF key, which the caller has
+/// checked against the public key and the VRF root.
+pub fn write_full(dir: &Path, xmss_seed: &[u8; 32], p: &[u8; N], range: LeafRange, slots: RangeInclusive<u32>, upper: &[Node], vrf: &VrfKey) -> Result<(), Error> {
+    fs::create_dir_all(dir)?;
+    let subtrees = full_subtrees(range)?;
+    let tree = File::create(dir.join(TREE_FILE))?;
+    each(subtrees.clone().count(), |k| {
+        let sub = subtrees.start() + k;
+        let nodes = build_subtree(p, xmss_seed, (sub << SUBTREE_LOG) as u32);
+        if nodes.last() != upper.get(sub) {
+            return Err(Error::Bad(format!("subtree {sub} doesn't lead to the cached node: the cache or the seed isn't the key's")));
+        }
+        Ok(tree.write_all_at(nodes.as_flattened(), (k * SUBTREE_NODES * N) as u64)?)
+    })?;
+    fs::write(dir.join(TOP_FILE), upper.get(..TOP_NODES).ok_or(Error::Bad("the upper levels are short".into()))?.as_flattened())?;
+    // One proof a batch of slots; each costs a subtree of 2^16 slots.
+    let out = File::create(dir.join(VRF_FILE))?;
+    each((slots.end() - slots.start()) as usize / BATCH as usize + 1, |k| {
+        let batch = *slots.start() + (k * BATCH as usize) as u32;
+        let proof = vrf.proof(batch).ok_or(Error::Bad("a batch outside the range".into()))?;
+        // The levels below the cache come from the seed: they have to meet it.
+        if !verify_vrf_proof(&vrf.root(), batch.into(), &proof) {
+            return Err(Error::Bad(format!("the VRF proof of slot {batch} doesn't lead to the root: the cache or the seed isn't the key's")));
+        }
+        Ok(out.write_all_at(proof[11..].as_flattened(), (k * UPPER_BYTES) as u64)?)
+    })?;
+    for file in [TREE_FILE, TOP_FILE, VRF_FILE] {
+        File::open(dir.join(file))?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Runs `f` for 0 to `count - 1`, each thread taking the next one that is free; the first error ends its thread.
+fn each(count: usize, f: impl Fn(usize) -> Result<(), Error> + Sync) -> Result<(), Error> {
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism().map_or(1, |n| n.get()).min(count);
+    let work = || -> Result<(), Error> {
+        loop {
+            match next.fetch_add(1, Ordering::Relaxed) {
+                k if k < count => f(k)?,
+                _ => return Ok(()),
+            }
+        }
+    };
+    thread::scope(|s| {
+        let handles: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(Error::Bad("a tree thread panicked".into())))).collect::<Vec<_>>()
+    })
+    .into_iter()
+    .collect()
+}
+
+/// The subtrees of `2^13` leaves that hold `range`, as `tree.bin` of a full key has them.
+fn full_subtrees(range: LeafRange) -> Result<RangeInclusive<usize>, Error> {
+    if !range.fits(B_FULL) {
+        return Err(Error::Bad(format!("{KEY_FILE}'s range doesn't fit the key")));
+    }
+    Ok(range.lo as usize >> SUBTREE_LOG..=((range.hi - 1) >> SUBTREE_LOG) as usize)
 }
 
 /// The node at level `b`, the last of `tree.bin`.
@@ -353,6 +475,12 @@ fn read_node(file: &File, index: usize) -> Result<Node, Error> {
     Ok(out)
 }
 
+/// Index of node `j` at `level` in `top.bin` of a full key: levels 13 to 31, left to right.
+fn top_index(level: usize, j: usize) -> usize {
+    // Nodes before level `level`: 2^19 + ... + 2^(33-level) = 2^20 - 2^(33-level).
+    (1usize << 20) - (1usize << (33 - level)) + j
+}
+
 impl Tree {
     /// Reads the header and checks the three files' sizes against it. A test key and a keystore directory both.
     pub fn open(dir: &Path) -> Result<Self, Error> {
@@ -385,9 +513,11 @@ impl Tree {
             return Err(Error::Bad(format!("{KEY_FILE} of a keystore holds no name")));
         }
         let b: u8 = field(text, "b")?.parse().map_err(|_| Error::Bad("b isn't a number".into()))?;
-        check_b(b)?;
-        if !(21..=26).contains(&b) {
-            return Err(Error::Bad(format!("an imported key's b is 21 to 26, not {b}")));
+        if b != B_FULL {
+            check_b(b)?;
+        }
+        if !(21..=26).contains(&b) && b != B_FULL {
+            return Err(Error::Bad(format!("an imported key's b is 21 to 26, or 32, not {b}")));
         }
         let range = parse_range(
             text.lines().find(|line| line.starts_with("range ")).ok_or_else(|| Error::Bad(format!("{KEY_FILE} needs one range line")))?,
@@ -397,7 +527,8 @@ impl Tree {
         if text.lines().filter(|line| line.starts_with("range ")).count() != 1 {
             return Err(Error::Bad(format!("{KEY_FILE} of a keystore has one range line")));
         }
-        if !range.fits(b) || range.hi != 1u64 << b {
+        // A full key's range is its window; `finish` checks it with the sizes.
+        if b != B_FULL && (!range.fits(b) || range.hi != 1u64 << b) {
             return Err(Error::Bad(format!("{KEY_FILE}'s range doesn't run to the key's end")));
         }
         if text.lines().count() != 9 {
@@ -428,16 +559,25 @@ impl Tree {
             .split_once(' ')
             .and_then(|(f, l)| Some((f.parse::<u32>().ok()?, l.parse::<u32>().ok()?)))
             .ok_or_else(|| Error::Bad("vrf_slots is 'first last'".into()))?;
-        if imported.is_some() && (first != 0 || last != (1u32 << b) - 1) {
+        if imported.is_some() && b != B_FULL && (first != 0 || last != (1u32 << b) - 1) {
             return Err(Error::Bad("an imported key's VRF slots are 0 to 2^b - 1".into()));
+        }
+        if b == B_FULL && (u64::from(first) % VRF_ALIGN != 0 || (u64::from(last) + 1) % BATCH != 0) {
+            return Err(Error::Bad(format!("a full key's VRF slots begin at a multiple of {VRF_ALIGN} and are whole batches of {BATCH}")));
         }
         let vrf_slots = first..=last;
         // key.txt is outside data: a last slot below the first is refused, not subtracted.
         let slots = u64::from(last).checked_sub(u64::from(first)).ok_or_else(|| Error::Bad("vrf_slots' last is below its first".into()))?;
         let batches = (slots + 1) / BATCH;
         let (tree, top, vrf) = (File::open(dir.join(TREE_FILE))?, File::open(dir.join(TOP_FILE))?, File::open(dir.join(VRF_FILE))?);
-        sized(&tree, (2usize << b) * N - N, TREE_FILE)?;
-        sized(&top, (H - usize::from(b)) * N, TOP_FILE)?;
+        if b == B_FULL {
+            let (range, _) = imported.ok_or_else(|| Error::Bad("a full key's directory came from a keystore".into()))?;
+            sized(&tree, full_subtrees(range)?.count() * SUBTREE_NODES * N, TREE_FILE)?;
+            sized(&top, TOP_NODES * N, TOP_FILE)?;
+        } else {
+            sized(&tree, (2usize << b) * N - N, TREE_FILE)?;
+            sized(&top, (H - usize::from(b)) * N, TOP_FILE)?;
+        }
         sized(&vrf, batches as usize * UPPER_BYTES, VRF_FILE)?;
         Ok(Self {
             dir: dir.to_path_buf(),
@@ -512,16 +652,28 @@ impl Tree {
         if u64::from(e) >= 1u64 << b {
             return Err(Error::Bad(format!("leaf {e} is outside the tree of b = {}", self.b)));
         }
+        // A full key's `tree.bin` has whole subtrees, each laid out as a tree of its own; above them, `top.bin`.
+        let (height, base, place) = match self.imported {
+            Some((range, _)) if self.b == B_FULL => {
+                let (subtrees, sub) = (full_subtrees(range)?, e as usize >> SUBTREE_LOG);
+                if !subtrees.contains(&sub) {
+                    return Err(Error::Bad(format!("leaf {e} is outside the leaves this directory has: {}..{}", range.lo, range.hi)));
+                }
+                (SUBTREE_LOG as usize, (sub - subtrees.start()) * SUBTREE_NODES, e as usize % SUBTREE_LEAVES)
+            }
+            _ => (b, 0, e as usize),
+        };
         let mut path = [[0u8; N]; H];
         for (level, out) in path.iter_mut().enumerate() {
-            let sibling = (e as usize >> level) ^ 1;
-            *out = if level < b {
-                read_node(&self.tree, node_index(b, level, sibling) as usize)?
+            *out = if level < height {
+                read_node(&self.tree, base + node_index(height, level, (place >> level) ^ 1) as usize)?
+            } else if self.b == B_FULL {
+                read_node(&self.top, top_index(level, (e as usize >> level) ^ 1))?
             } else {
                 read_node(&self.top, level - b)?
             };
         }
-        let leaf = read_node(&self.tree, e as usize)?;
+        let leaf = read_node(&self.tree, base + place)?;
         let p = &self.pubkey.p;
         let root = keccak256::path_fold(leaf, e as usize, &path, |z, j, children| node(p, z, j as u32, children));
         if root != self.pubkey.root {

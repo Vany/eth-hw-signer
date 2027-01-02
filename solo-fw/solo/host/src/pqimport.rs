@@ -6,9 +6,10 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use lean_vrf::VrfKey;
 use solo_api::records::{LeafRange, Network, Phase, Schedule};
 use solo_api::wire::{self, Fee, KeyStatus};
-use solo_api::{KeyId, MAINNET_GENESIS_VALIDATORS_ROOT};
+use solo_api::{KeyId, Node, MAINNET_GENESIS_VALIDATORS_ROOT, N};
 use solo_duty::epoch_of;
 
 use crate::admin::{self, Keys};
@@ -17,7 +18,7 @@ use crate::leaves;
 use crate::link::{Client, Port};
 use crate::protection::{self, History, Loaded, Taken};
 use crate::registry::{self, KeyLine, Registry};
-use crate::testkey::{self, Tree};
+use crate::testkey::{self, Tree, Window, B_FULL};
 use crate::hex;
 
 #[derive(Debug)]
@@ -103,6 +104,8 @@ pub struct Args {
     pub fee: Option<[u8; 20]>,
     pub trial_key: bool,
     pub from_stopped_signer: bool,
+    /// Leaves and VRF slots a full key's directory holds. Short keys ignore it.
+    pub window: Window,
 }
 
 /// Where a test stops the command, after a write or a board act that has already landed.
@@ -196,10 +199,85 @@ fn check_heights(parsed: &Parsed) -> Result<u8, Error> {
     if xmss != vrf {
         return Err(bad("the XMSS and VRF heights differ"));
     }
-    if !(21..=26).contains(&xmss) {
-        return Err(bad(format!("the key height is {xmss}: pq-import takes 21 to 26")));
+    if !(21..=26).contains(&xmss) && xmss != B_FULL {
+        return Err(bad(format!("the key height is {xmss}: pq-import takes 21 to 26, or a full key of 32")));
     }
     Ok(xmss)
+}
+
+/// The first slot of `epoch` under `schedule`. 0 for epoch 0.
+pub fn first_slot_of(epoch: u64, schedule: &Schedule) -> Result<u64, Error> {
+    let mut entries = schedule.entries.iter().flatten();
+    let mut current = entries.next().ok_or_else(|| bad("the board's schedule has no entry"))?;
+    let mut slot = 0u64;
+    for next in entries {
+        if epoch < next.epoch {
+            break;
+        }
+        let span = next.epoch.checked_sub(current.epoch).ok_or_else(|| bad("the board's schedule"))?;
+        slot = slot
+            .checked_add(span.checked_mul(u64::from(current.slots_per_epoch)).ok_or_else(|| bad("a fork's length doesn't fit"))?)
+            .ok_or_else(|| bad("the first slot doesn't fit"))?;
+        current = next;
+    }
+    let into = epoch.checked_sub(current.epoch).ok_or_else(|| bad("the epoch is before the schedule"))?;
+    slot.checked_add(into.checked_mul(u64::from(current.slots_per_epoch)).ok_or_else(|| bad("an epoch's slots don't fit"))?)
+        .ok_or_else(|| bad("the first slot doesn't fit"))
+}
+
+/// Size first, then the 10-byte header: version 1, `level`, first index 0, last index `2^32-1`.
+fn read_cache(path: &Path, level: u8, nodes: usize, node_len: usize) -> Result<Vec<u8>, Error> {
+    let name = path.display();
+    let meta = fs::metadata(path).map_err(|e| bad(format!("{name}: {e}")))?;
+    let want = 10 + nodes * node_len;
+    if meta.len() != want as u64 {
+        return Err(bad(format!("{name}: {} bytes, not {want}", meta.len())));
+    }
+    let bytes = fs::read(path).map_err(|e| bad(format!("{name}: {e}")))?;
+    if bytes[0] != 1 {
+        return Err(bad(format!("{name}: version {}, not 1", bytes[0])));
+    }
+    if bytes[1] != level {
+        return Err(bad(format!("{name}: level {}, not {level}", bytes[1])));
+    }
+    let first = u32::from_le_bytes(bytes[2..6].try_into().expect("4"));
+    let last = u32::from_le_bytes(bytes[6..10].try_into().expect("4"));
+    if first != 0 {
+        return Err(bad(format!("{name}: first index {first}, not 0")));
+    }
+    if last != u32::MAX {
+        return Err(bad(format!("{name}: last index {last}, not {}", u32::MAX)));
+    }
+    Ok(bytes)
+}
+
+/// The two cache files of a full key, every node of them checked against the public key and the VRF root. Gives the tree's
+/// levels from 13 up, and the VRF key.
+fn full_caches(keystore: &Path, pubkey: &[u8; 40], vrf_seed: &[u8; 32], vrf_root: &[u8; 40]) -> Result<(Vec<Node>, VrfKey), Error> {
+    let p: &[u8; N] = pubkey[..N].try_into().expect("20");
+    let bytes = read_cache(&keystore.with_extension("xmsscache"), 13, 1 << 19, N)?;
+    let upper = testkey::full_upper(p, bytes[10..].as_chunks().0)?;
+    if upper.last().map(|root| &root[..]) != Some(&pubkey[N..]) {
+        return Err(bad("the tree cache isn't this key's: it doesn't lead to the public key's root"));
+    }
+    // The library's own cache has the same bytes behind version and level; it folds them to the root too.
+    let bytes = read_cache(&keystore.with_extension("vrfcache"), 16, 1 << 16, 40)?;
+    let vrf = VrfKey::from_cache_bytes(*vrf_seed, vrf_root, &bytes[2..])
+        .ok_or_else(|| bad("the VRF cache isn't this key's: it doesn't lead to the keystore's VRF root"))?;
+    Ok((upper, vrf))
+}
+
+/// The slots a full key's `vrf.bin` covers: from the first epoch the key may sign for on.
+pub fn slot_window(c_max: u64, schedule: &Schedule, window: Window) -> Result<std::ops::RangeInclusive<u32>, Error> {
+    let first_of_epoch = first_slot_of(c_max, schedule)?;
+    if first_of_epoch >= 1u64 << 32 {
+        return Err(bad(format!("the first slot of epoch {c_max} is {first_of_epoch}, at or above 2^32")));
+    }
+    let first = first_of_epoch & !(testkey::VRF_ALIGN - 1);
+    let last = first.saturating_add(window.slots).saturating_sub(1).min(u64::from(u32::MAX));
+    let first = u32::try_from(first).map_err(|_| bad("the first slot doesn't fit 32 bits"))?;
+    let last = u32::try_from(last).map_err(|_| bad("the last slot doesn't fit 32 bits"))?;
+    Ok(first..=last)
 }
 
 fn c_max_of(epoch_now: u64, history: &History, schedule: &Schedule) -> Result<(u64, &'static str), Error> {
@@ -296,7 +374,7 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
         return Err(bad("mainnet's genesis root: pq-import takes a development network"));
     }
     if !args.trial_key {
-        return Err(bad("--trial-key is needed: short keys only where a tool is told so"));
+        return Err(bad("--trial-key is needed: the test board protects no key"));
     }
 
     // 1. Keystore, strictly.
@@ -322,6 +400,10 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
     if p != pubkey_bytes[..20] {
         return Err(bad("the public parameter does not match the seed"));
     }
+    let full = match b {
+        B_FULL => Some(full_caches(&args.keystore, &pubkey_bytes, &opened.vrf_seed, &vrf_root)?),
+        _ => None,
+    };
 
     // 4. The board.
     let info = info_text(client)?;
@@ -364,25 +446,24 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
         Some(line) => line.import,
         None => random16()?,
     };
-    let taken = |range: LeafRange| -> Result<Taken, Error> {
-        let last = u32::try_from(range.hi - 1).map_err(|_| bad("the last leaf doesn't fit 32 bits"))?;
-        Ok(Taken { first: range.lo, last, import })
-    };
+    // To the key's end, also where the board gets only a full key's window: a file that leaves the rest free would let a
+    // second board take it and vote beside the first.
+    let taken = |range: LeafRange| Taken { first: range.lo, last: u32::MAX >> (32 - b), import };
     let (range, history) = match &held {
         Some(line) => {
             let range = LeafRange { lo: line.lo, hi: line.hi };
             if !range.fits(b) {
                 return Err(bad("the registry's leaves don't fit the key"));
             }
-            let history = protection.history(&pubkey_bytes, Some(&taken(range)?))?;
-            if let Some((first, last)) = history.used.iter().find(|&&(first, last)| touches(first, last, range.lo, range.hi)) {
-                return Err(bad(format!("the protection file lists leaves {first}..={last}, which this import was to sign at: another signer or another import has taken them since, or a program dropped our mark solo_import from the file")));
+            let history = protection.history(&pubkey_bytes, Some(&taken(range)))?;
+            if let Some((first, last)) = history.used.iter().find(|&&(first, last)| touches(first, last, range.lo, 1 << b)) {
+                return Err(bad(format!("the protection file lists leaves {first}..={last}, which this import chose or keeps from others: another signer or another import has taken them since, or a program dropped our mark solo_import from the file")));
             }
             (range, history)
         }
         None => {
             let history = protection.history(&pubkey_bytes, None)?;
-            (leaves::choose(&history.used, b)?, history)
+            (leaves::choose(&history.used, b, args.window.leaves)?, history)
         }
     };
 
@@ -399,6 +480,11 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
         return Err(bad(format!("the first vote could have target {need}, above --ceiling {}: the highest epoch is {c_max}, {which}", args.ceiling)));
     }
 
+    let mut vrf_slots = match b {
+        B_FULL => slot_window(c_max, &keys.schedule, args.window)?,
+        _ => 0..=(1u32 << b) - 1,
+    };
+
     // Registry before the trees, so a cut after the trees can go on: without the line a nonempty directory is refused.
     if held.is_none() {
         fs::create_dir_all(&dir).map_err(|e| bad(format!("{}: {e}", dir.display())))?;
@@ -410,13 +496,16 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
     // 6. Trees.
     let network = network_of(args);
     if !dir.join("key.txt").exists() {
-        let last_slot = (1u32 << b) - 1;
-        let (built_pk, built_vrf) = testkey::write_from_seeds(&dir, &opened.xmss_seed, &opened.vrf_seed, b, 0..=last_slot)?;
-        if built_pk != pubkey_bytes {
-            return Err(bad("the tree's public key isn't the keystore's"));
-        }
-        if built_vrf != vrf_root {
-            return Err(bad("the tree's VRF root isn't the keystore's"));
+        if let Some((upper, vrf)) = &full {
+            testkey::write_full(&dir, &opened.xmss_seed, &p, range, vrf_slots.clone(), upper, vrf)?;
+        } else {
+            let (built_pk, built_vrf) = testkey::write_from_seeds(&dir, &opened.xmss_seed, &opened.vrf_seed, b, vrf_slots.clone())?;
+            if built_pk != pubkey_bytes {
+                return Err(bad("the tree's public key isn't the keystore's"));
+            }
+            if built_vrf != vrf_root {
+                return Err(bad("the tree's VRF root isn't the keystore's"));
+            }
         }
         cut(cut_at, Cut::AfterTrees)?;
     } else {
@@ -434,18 +523,22 @@ pub fn run<P: Port>(client: &mut Client<P>, args: &Args, now: u64, cut_at: Optio
             Some(n) if n == network => {}
             _ => return Err(bad("the directory's network isn't the one given")),
         }
+        vrf_slots = tree.vrf_slots().clone();
     }
 
     // 8. Protection file, then key.txt.
-    protection::mark_used(&protection, &pubkey_bytes, &taken(range)?)?;
+    protection::mark_used(&protection, &pubkey_bytes, &taken(range))?;
     cut(cut_at, Cut::AfterProtection)?;
     if !dir.join("key.txt").exists() {
-        testkey::write_keystore_key(&dir, b, &pubkey_bytes, &vrf_root, range, &network)?;
+        testkey::write_keystore_key(&dir, b, &pubkey_bytes, &vrf_root, range, &network, vrf_slots.clone())?;
     }
     cut(cut_at, Cut::AfterKeyTxt)?;
 
     board_steps(client, args, &opened, &mut registry, &dir, board_id, pubkey_bytes, range, c_max, cut_at).map(|mut lines| {
         lines.insert(0, format!("every vote and block up to epoch {c_max} counts as signed elsewhere: {which}"));
+        if b == B_FULL {
+            lines.push(format!("this directory ends with leaf {} and, for blocks, with slot {}: no command makes the next part of the trees", range.hi - 1, vrf_slots.end()));
+        }
         lines
     })
 }

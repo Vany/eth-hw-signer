@@ -5,7 +5,7 @@ The firmware of our leanXMSS signer for the STM32U585, as far as it is written, 
 **It follows our older design,** with a sleeping copy on a second board. A `§` with a number, here and in the code, is a section of the [specification as of 1 January 2027](https://github.com/Vany/eth-hw-signer/blob/033faa5410e82bb1f12a6ba21d90cbce14ad309b/docs/specification.md). The [specification of today](../docs/specification.md) describes a new design, which no firmware follows yet; [`KNOWN-GAPS.md`](KNOWN-GAPS.md) lists the differences.
 
 > **Test keys only. Never load a real validator key.**
-> - **It has run on one real board,** on 1 January 2027: the [first run](FIRST-RUN.md), then a local network with a patched Teku, also with keys made by pqkeygen. Power was never cut there in the middle of a write. All its other tests ran on a computer, on a software model of the board's flash, counter and registers.
+> - **It has run on one real board,** on 1 and 2 January 2027: the [first run](FIRST-RUN.md), then a local network with a patched Teku, also with keys made by pqkeygen, then a full-size key without a network. Power was never cut there in the middle of a write. All its other tests ran on a computer, on a software model of the board's flash, counter and registers.
 > - **It doesn't protect the key.** The seed is stored with a stand-in for sealing that anyone who reads the flash can undo.
 > - **Everyone is the admin.** It checks no signature on admin commands: any program that can open the USB port can import, wipe or recover keys.
 > - It never locks the chip.

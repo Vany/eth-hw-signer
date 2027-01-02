@@ -92,4 +92,15 @@ In the two `Heads` cases the board refused the vote we asked for. With its true 
 
 These were changes to correctly written flash. A word that the chip itself can't read is something else, and we haven't seen one.
 
-**Not shown:** a loss of power during a write or during a run; a coin cell; a second board; epochs of 32 slots; blocks of many keys at the same moment; an outside builder's bid; any other client than Teku; a key that had really signed duties elsewhere; full keys of 2^32 leaves, which `pq-import` doesn't take.
+## 2 January: a full-size key made by pqkeygen
+
+The same board and image, 00:11 UTC, without Teku. pqkeygen made a trial key of 2^32 leaves for a made-up test network. We wiped the board, set it up with epochs of 32 slots of 12 seconds and a fork version of our choice, and ran `pq-import`. The genesis time we gave it lies 470,000 epochs back (mainnet is near epoch 500,000), so that the key starts far from slot 0.
+
+- **Caches:** the host read pqkeygen's two cache files, checked every node of them against the key's two roots, and built the part of the trees it needs: leaves 1048576 to 5242879 and about 8.4 million slots, 196 MB.
+- **Signed:** a vote, a made-up block and its envelope, at leaves 1048576 to 1048578. The Python of lean-xmss-specs accepts all three under pqkeygen's public key and refuses each with a changed message. For the vote our small Python program also worked out the message from the duty.
+- **Refused:** a vote for an epoch in which the key may have voted elsewhere (`Slashable`, by the board), and a block for a slot past the part that was built (by the host). `cheat` held 18 of 18.
+- **On the software model beside it:** a second board was refused the same key, by the record of used leaves, and so were eight cache files that were changed, cut short, filled with random bytes or missing. No key files were written for any of them, and the model board got no key.
+
+Nothing in this run was in a chain, and the key had signed no duty before.
+
+**Not shown:** a loss of power during a write or during a run; a coin cell; a second board; epochs of 32 slots in a running network; blocks of many keys at the same moment; an outside builder's bid; any other client than Teku; a key that had really signed duties elsewhere; a full-size key in a running network, and what comes after the part of its trees that the host builds.

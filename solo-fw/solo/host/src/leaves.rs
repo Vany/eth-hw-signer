@@ -19,8 +19,9 @@ impl fmt::Display for Error {
 }
 
 /// `lo` is the higher of `GENERAL_START` and one above the highest used leaf below `2^b`; `hi` is `2^b`.
+/// For height 32, `hi` is `min(lo + window_leaves, 2^32)`: the board's range is what the host has a tree for.
 /// At least 1024 leaves must remain. A listed leaf at or above `2^b` is an error: the key has no such leaf.
-pub fn choose(used: &[(u32, u32)], b: u8) -> Result<LeafRange, Error> {
+pub fn choose(used: &[(u32, u32)], b: u8, window_leaves: u64) -> Result<LeafRange, Error> {
     if b > 32 {
         return Err(Error::Bad(format!("b {b} is above 32")));
     }
@@ -37,6 +38,10 @@ pub fn choose(used: &[(u32, u32)], b: u8) -> Result<LeafRange, Error> {
     if lo >= end || end - lo < 1024 {
         return Err(Error::Bad("fewer than 1024 leaves are left".into()));
     }
+    let hi = if b == 32 { lo.saturating_add(window_leaves).min(end) } else { end };
+    if hi - lo < 1024 {
+        return Err(Error::Bad("fewer than 1024 leaves are left".into()));
+    }
     let lo = u32::try_from(lo).map_err(|_| Error::Bad("the first leaf doesn't fit 32 bits".into()))?;
-    Ok(LeafRange { lo, hi: end })
+    Ok(LeafRange { lo, hi })
 }

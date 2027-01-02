@@ -142,6 +142,7 @@ solo-host --port PATH recover --key K --c-max E [--fee ADDRESS] | release (--dir
 solo-host --port PATH pop --key K --dir D --chain-id N --bls HEX --threshold ETH --out FILE\n\
 solo-host pop-check --file F --dir D --chain-id N --bls HEX --threshold ETH\n\
 solo-host --port PATH pq-import --key K --keystore F --protection F --password-file F --chain-id N --genesis-root HEX --genesis-time N --registry F [--new-registry] --dir D --ceiling E [--fee A] --trial-key [--from-stopped-signer]\n\
+pq-import takes a key of height 21 to 26, or a full one of 32 with its .xmsscache and .vrfcache beside the keystore\n\
 two boards must never get the same range of one key: each copy holds its own, 1, 2 or 3\n\
 ADDRESS is a fee recipient: 40 hex digits in either case, 0x allowed before them\n\
 --c-max is the highest epoch ever given to --ceiling or extend for this key on any board: too low a number lets two boards vote against each other\n\
@@ -322,6 +323,7 @@ fn pq_import(mut args: Args, port: &str) -> Result<Vec<String>, Fail> {
         fee: args.fee("--fee")?,
         trial_key: args.flag("--trial-key"),
         from_stopped_signer: args.flag("--from-stopped-signer"),
+        window: testkey::Window::default(),
     };
     let mut client = args.connect(port)?;
     Ok(pqimport::run(&mut client, &parsed, admin::signed_at(), None)?)
