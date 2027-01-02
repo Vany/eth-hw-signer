@@ -30,7 +30,7 @@ Two kinds of signing firmware have run on a board, both with public test keys: t
 | Leaves by epoch, as the ERC-8570 draft asks | | | ✓ |
 | Oracle and vault, and dropping the keys without them | | | ✓ |
 | Setting up a board at the offline machine; sealed secrets | | | ✓ |
-| Changing a board at an agreed epoch | | | ✓ |
+| Changing a board at an agreed epoch | | the host's part only, older firmware | ✓ |
 | The same signer as a program, where there is no board | | | ✓ |
 | Permanent lock, secure boot | | | ✓ |
 | Import of keys made by pqkeygen: trial keys, opened on the host | one board | ✓ | |

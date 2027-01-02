@@ -31,7 +31,7 @@ Where a part has no mark, it is [paper]. **Under review** means that the text ma
 | Proof of possession | 5.3 | the signature [model]; its place in the ceremony [paper] |
 | Oracle, vault, the limit | 9 | the limit and the loss of keys [search]; the encrypted sessions [paper] |
 | Ceremony, sealed secrets, package | 5 | [paper]; the test firmware uses a stand-in that protects nothing |
-| Where a key starts on another board | 10.1, 10.2 | [search] |
+| Where a key starts on another board | 10.1, 10.2 | [search]; the host's change from one signer to the next ran on two software models, without an oracle |
 | Defences against faults | 7.4 | the repeated computation and the check before release [model]; the rest [paper] |
 | The signer in software | 10.4 | [paper]; its wait after a start [search]. The same code has signed in our tests, as the software model of the board |
 | The stream | 7.6 | [paper]; the test firmware has an older form |
@@ -597,7 +597,11 @@ It holds with a hacked host, and with a hacked oracle and an honest host [search
 **The host picks the signer by epoch:** from its `s` to the last epoch the operator entered. Closing a signer by 10.2 ends its range at once, and the operator enters every closing at the host as well. The host knows a signer by its board id, which is new at every ceremony, never by its port, and learns from it which public keys it holds. A new id is a new signer. The id of a signer that was closed by 10.2, is past its `X` or was given up is marked as ended, and an ended id is never taken in again. If two connections show one id, the host asks both for it again and closes for good the one that doesn't answer. If both answer, neither is asked for a signature until the operator has removed one. If no signer may sign for an epoch, or two might, it asks none and calls the operator. No signer takes over by itself. Three rules go with it, for an honest host and one hacked oracle machine:
 - **A signer is taken into the host's list only if its `s` is above the last epoch the key was signed for here** [search: breaks without it]. That is asked once, not when a signer in the list connects again.
 - **A signer that isn't connected keeps its range,** so two ranges still mean that nobody is asked [search: breaks without it].
-- **The list and that last epoch are on the disk,** the epoch before the request goes to the signer. Forgetting the epoch broke in the search; the rest is reasoning. A host set up anew or restored from a backup takes its list from the journal. It sends no duty of the epoch in which it starts or of an earlier one.
+- **The list and that last epoch are on the disk,** the epoch before the request goes to the signer. Forgetting the epoch broke in the search; the rest is reasoning. A host set up anew or restored from a backup takes its list from the journal. It sends no duty of the epoch in which it first starts with that list or of an earlier one. So check its clock before that start: a wrong one is kept. Never put an old copy of the list back.
+
+Two more came up when we built the part of the host's program that picks the signer. It isn't published yet. On a local network it moved eight validators of a patched Teku from one software model of the board to another, each epoch on one board only. That was with the test firmware of the older design, without an oracle.
+- **A duty more than one epoch ahead of the host's clock is refused before its epoch is written down.** Otherwise one wrong request would shut out every later spare, by the first rule. A host clock that is two or more epochs slow refuses honest duties until it is set right.
+- **A key that a signer in the list shows for the first time,** because it was unreadable before, **is asked the first rule.** If it fails, only that key stays out. A key already listed for that signer isn't asked again.
 
 ### 10.2 A lost board
 
